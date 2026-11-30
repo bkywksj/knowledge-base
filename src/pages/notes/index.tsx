@@ -1701,6 +1701,23 @@ function DesktopNoteListPage() {
           {pageHeading.path ? " · " : ""}
           {data.total} 篇
         </span>
+        {/* 一键全选（用户反馈找不到）：表头里的全选框默认随表头隐藏，这里常驻一个。
+            勾选只作用于当前页可见笔记（见上方「勾选只保留当前可见」），所以分页时明确写「本页」 */}
+        {viewMode === "list" && data.items.length > 0 && (() => {
+          const allOnPage = data.items.every((n) => selectedIds.includes(n.id));
+          return (
+            <Checkbox
+              checked={allOnPage}
+              indeterminate={selectedIds.length > 0 && !allOnPage}
+              onChange={(e) =>
+                setSelectedIds(e.target.checked ? data.items.map((n) => n.id) : [])
+              }
+              style={{ fontSize: 13, whiteSpace: "nowrap" }}
+            >
+              {data.total > data.items.length ? "全选本页" : "全选"}
+            </Checkbox>
+          );
+        })()}
         {/* 选中有子文件夹的文件夹时：切换是否连子文件夹的笔记一起列（方便挑出直属笔记批量移走） */}
         {realFolderId != null && hasSubfolders && (
           <Segmented
