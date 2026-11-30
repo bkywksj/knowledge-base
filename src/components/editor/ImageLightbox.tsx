@@ -1,8 +1,9 @@
 import { useEffect, useState, type RefObject } from "react";
 import { Image } from "antd";
+import { useIsMobile } from "@/hooks/useIsMobile";
 
 /**
- * 编辑器图片「双击放大」浮层。
+ * 编辑器图片「双击放大」浮层（手机端为单击）。
  *
  * 背景：编辑器里的图片由 tiptap-extension-resize-image 渲染成原生 <img>（包括表格
  * 单元格内的图、figure 图注里的图），原生 <img> 没有任何「查看大图」能力，用户双击
@@ -13,6 +14,9 @@ import { Image } from "antd";
  *   1. 不改动 resize-image 的 NodeView，零侵入，保留原拖拽缩放手柄。
  *   2. 事件委托天然覆盖表格 / 分栏 / figure 内的所有图片。
  *   3. 直接用 DOM 里的 currentSrc —— 明文图(asset://)与加密图(blob:)都能正确放大。
+ *
+ * 手机端用单击：双击不是触屏习惯，第一下点击会把光标放进正文、弹出键盘、页面跟着滚，
+ * 第二下就落到了别的图上（用户反馈：想看第一张，结果打开了第二张）。
  */
 export function ImageLightbox({
   containerRef,
@@ -20,12 +24,13 @@ export function ImageLightbox({
   containerRef: RefObject<HTMLElement | null>;
 }) {
   const [src, setSrc] = useState<string | null>(null);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
-    const onDblClick = (e: MouseEvent) => {
+    const onOpen = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target || target.tagName !== "IMG") return;
       // 白板块的预览图不是「一张图」而是「一块可编辑画布的封面」——
@@ -38,18 +43,23 @@ export function ImageLightbox({
       // 阻止双击默认的选词 / 节点选中，避免与放大冲突
       e.preventDefault();
       e.stopPropagation();
+      // 手机上点图会让正文获得焦点、弹出键盘，收起来，免得看图时页面在底下乱跳
+      if (isMobile) (document.activeElement as HTMLElement | null)?.blur();
       setSrc(url);
     };
 
-    el.addEventListener("dblclick", onDblClick);
-    return () => el.removeEventListener("dblclick", onDblClick);
-  }, [containerRef]);
+    const type = isMobile ? "click" : "dblclick";
+    el.addEventListener(type, onOpen);
+    return () => el.removeEventListener(type, onOpen);
+  }, [containerRef, isMobile]);
 
   return (
     // 自身不显示，仅作为受控预览的载体；双击后由 visible 打开大图浮层
     <Image
       style={{ display: "none" }}
       src={src ?? ""}
+      // 手机端样式（关闭按钮让开状态栏、点空白关闭）见 mobile.css 的 .kb-lightbox-mobile
+      classNames={isMobile ? { popup: { root: "kb-lightbox-mobile" } } : undefined}
       preview={{
         visible: !!src,
         onVisibleChange: (v) => {

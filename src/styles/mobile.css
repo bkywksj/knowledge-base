@@ -685,3 +685,19 @@
 /* 全局提示（message.success 等）：antd 默认贴视口顶 8px，手机页面从状态栏底下开始画，提示会压在状态栏上。
    往下让一个状态栏；桌面端 safe-area-inset-top 为 0，位置不变 */
 .ant-message { top: calc(var(--kb-safe-top) + 8px) !important; }
+
+/* 编辑器看大图（ImageLightbox，类名只在手机端挂）。用户反馈：关闭按钮紧贴状态栏，点了没反应。
+   - 关闭按钮让开状态栏，放大到 44px 触控尺寸
+   - 底部工具条让开手势条
+   - 图片外层 body 铺满全屏，点空白落在 body 上而不是会关闭的遮罩上 → body 不接事件、图片照接，
+     点图片外任意处即关闭，图片仍能拖动 / 双指缩放 */
+.kb-lightbox-mobile .ant-image-preview-close {
+  top: calc(var(--kb-safe-top) + 8px) !important;
+  width: 44px;
+  height: 44px;
+}
+.kb-lightbox-mobile .ant-image-preview-footer {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px) !important;
+}
+.kb-lightbox-mobile .ant-image-preview-body { pointer-events: none; }
+.kb-lightbox-mobile .ant-image-preview-img { pointer-events: auto; }
