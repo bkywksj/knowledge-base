@@ -47,6 +47,19 @@ pub async fn run_auto_purge_loop(app: tauri::AppHandle) {
 /// 回收站服务
 pub struct TrashService;
 
+/// `source_file_path` 指向本应用数据目录里的副本时返回其绝对路径，否则 `None`（不许删）。
+///
+/// 导入 / 打开外部 .md 时，source_file_path 存的是**用户原文件的绝对路径**（用于去重和写回）。
+/// `Path::join` 遇到绝对路径会直接用它，以前永久删除笔记就把用户磁盘上的原文件一起删了。
+/// 只认数据目录内的相对路径：绝对路径、带盘符、含 `..` 的一律不碰。
+fn owned_source_path(data_dir: &Path, rel: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let p = Path::new(rel);
+    let inside = !rel.is_empty()
+        && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    inside.then(|| data_dir.join(p))
+}
+
 impl TrashService {
     /// 清理某笔记的所有关联文件（图片目录 + 附件目录 + 源文件副本）
     /// 文件层失败仅 warn，不阻塞数据库删除流程
@@ -64,8 +77,11 @@ impl TrashService {
         // 3. 删源文件（可能是 sources/<id>.docx、pdfs/<id>.pdf 等）
         //    旧格式 pdfs/<id>.pdf 走这里；新格式 pdfs/<id>/<原名>.pdf 也能被
         //    单文件 remove_file 删掉，但会留下空 pdfs/<id>/ 目录，由下面第 4 步兜底
-        if let Some(rel) = source_file_path {
-            let abs = data_dir.join(rel);
+        if let Some(abs) = source_file_path
+            .as_deref()
+            .and_then(|rel| owned_source_path(data_dir, rel))
+        {
+            let rel = abs.strip_prefix(data_dir).unwrap_or(&abs).display();
             if abs.exists() {
                 if let Err(e) = std::fs::remove_file(&abs) {
                     log::warn!("删除源文件 {:?} 失败: {}", abs, e);
@@ -270,6 +286,60 @@ impl TrashService {
             items.len()
         );
         Ok(affected)
+    }
+}
+
+#[cfg(test)]
+mod source_path_tests {
+    use super::*;
+
+    /// 🔴 回归：永久删除导入 / 打开的 .md 笔记曾把用户磁盘上的原文件一起删掉
+    #[test]
+    fn owned_source_path_refuses_external_files() {
+        let dir = Path::new("C:/data");
+        for external in [
+            r"\\?\D:\docs\笔记.md",
+            r"D:\docs\笔记.md",
+            "/home/u/a.md",
+            "../outside.md",
+            "sources/../../outside.md",
+            "",
+        ] {
+            assert!(owned_source_path(dir, external).is_none(), "{external}");
+        }
+        assert_eq!(
+            owned_source_path(dir, "sources/12.docx"),
+            Some(dir.join("sources/12.docx"))
+        );
+        assert!(owned_source_path(dir, "pdfs/12/原名.pdf").is_some());
+    }
+
+    /// 端到端：数据目录外的原文件在永久删除后仍在
+    #[test]
+    fn permanent_delete_keeps_external_original() {
+        use crate::models::NoteInput;
+        let tmp = std::env::temp_dir().join(format!("kb-trash-src-{}", std::process::id()));
+        let data_dir = tmp.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let original = tmp.join("原文件.md");
+        std::fs::write(&original, "# 原文").unwrap();
+
+        let db = Database::init(":memory:").unwrap();
+        let n = db
+            .create_note(&NoteInput {
+                title: "t".into(),
+                content: "c".into(),
+                folder_id: None,
+            })
+            .unwrap();
+        let abs = std::fs::canonicalize(&original).unwrap();
+        db.set_note_source_file(n.id, Some(&abs.to_string_lossy()), Some("md"))
+            .unwrap();
+        TrashService::soft_delete(&db, n.id).unwrap();
+        TrashService::permanent_delete(&db, &data_dir, n.id).unwrap();
+
+        assert!(original.exists(), "用户的原 .md 不能被删");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
 
