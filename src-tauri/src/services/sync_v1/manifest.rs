@@ -181,7 +181,7 @@ pub fn compute_local_manifest(
     let mut stmt = conn.prepare(
         "SELECT id, stable_uuid, title, content_hash, updated_at, folder_id, is_deleted, deleted_at,
                 is_encrypted, encrypted_blob, is_daily, daily_date, is_hidden, note_type,
-                folder_moved_at, created_at
+                folder_moved_at, created_at, is_scratch
          FROM notes
          WHERE stable_uuid IS NOT NULL
            AND (is_deleted = 0 OR (is_deleted = 1 AND deleted_at IS NOT NULL AND deleted_at >= ?1))",
@@ -204,6 +204,7 @@ pub fn compute_local_manifest(
         String,         // note_type
         Option<String>, // folder_moved_at
         Option<String>, // created_at
+        i64,            // is_scratch
     )> = stmt
         .query_map(rusqlite::params![tombstone_cutoff], |row| {
             // 所有 TEXT 列走降级读（`get_text_lossy`）而非 `row.get::<_, String>`：
@@ -231,6 +232,7 @@ pub fn compute_local_manifest(
                 get_text_lossy(row, 13, "notes.note_type")?,
                 get_opt_text_lossy(row, 14, "notes.folder_moved_at")?,
                 get_opt_text_lossy(row, 15, "notes.created_at")?,
+                row.get::<_, i64>(16)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -282,6 +284,7 @@ pub fn compute_local_manifest(
         note_type_col,
         folder_moved_at,
         created_at,
+        is_scratch_int,
     ) in rows
     {
         let path = folder_path_for(&folders_by_id, folder_id);
@@ -328,6 +331,7 @@ pub fn compute_local_manifest(
             // 防御：非日记不带 daily_date（避免脏数据传播到其他端）
             daily_date: if is_daily { daily_date } else { None },
             is_hidden: is_hidden_int != 0,
+            is_scratch: is_scratch_int != 0,
             tags,
             // 只有非默认类型才写进 manifest：markdown 是绝大多数，省掉它能让
             // manifest 体积不因这个特性变大，也让老客户端读到的 JSON 与以前完全一致
@@ -661,6 +665,28 @@ pub struct ConflictPair {
 ///
 /// 合并结果元数据：`manifest_version` / `hash_algo` / `device` / `app_version` 用 local，
 /// `generated_at` 重置为当前时间，`entries` 按 `stable_id` 稳定排序。
+/// 拉取时本地的"临时笔记"标记该写成什么；`None` = 不动。
+///
+/// - 本地没有这条（新建）→ 跟远端
+/// - 远端是临时、且不旧于本地 → 标成临时。取「不旧于」是为了覆盖存量：电脑上临时打开的
+///   .md 早先同步到手机时标记丢了，两端 updated_at 相同，要能补回去
+/// - 远端不是临时、且严格更新 → 取消临时（对端转正过，转正会冒泡 updated_at）。
+///   相等时不动：老版本客户端推上来的条目缺这个字段，会被读成 false
+pub(crate) fn scratch_flag_to_apply(
+    remote_scratch: bool,
+    remote_updated_at: &str,
+    local_updated_at: Option<&str>,
+) -> Option<bool> {
+    let Some(local) = local_updated_at else {
+        return Some(remote_scratch);
+    };
+    match remote_scratch {
+        true if remote_updated_at >= local => Some(true),
+        false if remote_updated_at > local => Some(false),
+        _ => None,
+    }
+}
+
 pub fn merge_manifests(local: &SyncManifestV1, remote: &SyncManifestV1) -> SyncManifestV1 {
     let remote_map: HashMap<&str, &ManifestEntry> = remote
         .entries
@@ -985,8 +1011,11 @@ pub fn diff_manifests(local: &SyncManifestV1, remote: &SyncManifestV1) -> Manife
                 //   持平）。本地标签较新则不拉 —— 靠 push 的 merge_manifests 把本地标签写进
                 //   远端 manifest，再由对端拉走。这样"本地只改标签"不会在 pull 时被远端旧
                 //   标签回滚（修 P0-1）。
-                let meta_recover =
-                    (re.is_daily && !le.is_daily) || (re.is_hidden && !le.is_hidden);
+                // - is_scratch：按 updated_at 判断，规则见 scratch_flag_to_apply
+                let meta_recover = (re.is_daily && !le.is_daily)
+                    || (re.is_hidden && !le.is_hidden)
+                    || scratch_flag_to_apply(re.is_scratch, &re.updated_at, Some(&le.updated_at))
+                        .is_some_and(|v| v != le.is_scratch);
                 let tags_differ = match (le.tags.as_ref(), re.tags.as_ref()) {
                     (Some(lt), Some(rt)) => lt != rt,
                     _ => false, // 任一为 None（旧 manifest / 加密 / tombstone）→ 不据此触发
@@ -1153,6 +1182,7 @@ mod tests {
             is_daily: false,
             daily_date: None,
             is_hidden: false,
+            is_scratch: false,
             tags: None,
             note_type: None,
             folder_moved_at: None,
@@ -2179,6 +2209,82 @@ mod tests {
         assert!(json2.contains("\"isHidden\":false"), "got = {}", json2);
     }
 
+    // ───────── 修 Bug：临时笔记 is_scratch 漏同步（手机「未分类」多出一堆临时 .md）─────────
+
+    fn scratch_entry(id: &str, ts: &str) -> ManifestEntry {
+        let mut e = entry(id, "a", "h1", ts, false);
+        e.is_scratch = true;
+        e
+    }
+
+    /// compute_local_manifest 把临时笔记的 is_scratch 填进 entry
+    #[test]
+    fn compute_local_manifest_carries_is_scratch() {
+        use crate::models::NoteInput;
+        let db = Database::init(":memory:").unwrap();
+        let n = db
+            .create_note(&NoteInput {
+                title: "临时".into(),
+                content: "x".into(),
+                folder_id: None,
+            })
+            .unwrap();
+        db.set_note_scratch(n.id, true).unwrap();
+        let uuid: String = db
+            .conn_lock()
+            .unwrap()
+            .query_row(
+                "SELECT stable_uuid FROM notes WHERE id = ?1",
+                rusqlite::params![n.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let m = compute_local_manifest(&db, "test", "host").unwrap();
+        assert!(m.entries.iter().find(|e| e.stable_id == uuid).unwrap().is_scratch);
+    }
+
+    /// 存量修复：两端时间相同，远端是临时、本地不是 → 拉一次补上标记
+    #[test]
+    fn diff_recovers_is_scratch_when_remote_scratch() {
+        let local = manifest(vec![entry("1", "a", "h1", "2026-05-12", false)]);
+        let remote = manifest(vec![scratch_entry("1", "2026-05-12")]);
+        let d = diff_manifests(&local, &remote);
+        assert_eq!(d.to_pull.len(), 1);
+        assert!(d.to_pull[0].is_scratch);
+    }
+
+    /// 转正：远端不再是临时且更新 → 拉；时间相同（老客户端缺字段读成 false）→ 不拉
+    #[test]
+    fn diff_unscratch_only_when_remote_newer() {
+        let local = manifest(vec![scratch_entry("1", "2026-05-12")]);
+        let newer = manifest(vec![entry("1", "a", "h1", "2026-05-13", false)]);
+        assert_eq!(diff_manifests(&local, &newer).to_pull.len(), 1);
+        let same = manifest(vec![entry("1", "a", "h1", "2026-05-12", false)]);
+        assert_eq!(diff_manifests(&local, &same).to_pull.len(), 0);
+    }
+
+    #[test]
+    fn scratch_flag_to_apply_rules() {
+        let f = scratch_flag_to_apply;
+        assert_eq!(f(true, "t1", None), Some(true), "新建 → 跟远端");
+        assert_eq!(f(false, "t1", None), Some(false));
+        assert_eq!(f(true, "t1", Some("t1")), Some(true), "时间相同也补临时标记（存量）");
+        assert_eq!(f(true, "t0", Some("t1")), None, "本地更新（刚转正）→ 不被旧远端标回");
+        assert_eq!(f(false, "t2", Some("t1")), Some(false), "远端转正且更新 → 跟");
+        assert_eq!(f(false, "t1", Some("t1")), None, "时间相同不取消（可能是老客户端）");
+    }
+
+    /// 普通笔记不写 isScratch（manifest 不变大、老客户端读到的 JSON 不变）；旧 manifest → false
+    #[test]
+    fn is_scratch_serde_compatibility() {
+        let json = serde_json::to_string(&manifest(vec![entry("1", "x", "h", "t", false)])).unwrap();
+        assert!(!json.contains("isScratch"), "got = {}", json);
+        let json2 = serde_json::to_string(&manifest(vec![scratch_entry("1", "t")])).unwrap();
+        assert!(json2.contains("\"isScratch\":true"), "got = {}", json2);
+        let m: SyncManifestV1 = serde_json::from_str(&json).unwrap();
+        assert!(!m.entries[0].is_scratch);
+    }
+
     // ───────── Bug 12a：标签跨端同步 ─────────
 
     /// compute_local_manifest 把每条笔记的标签名列表填进 entry.tags
@@ -2593,6 +2699,7 @@ mod folder_move_tests {
             is_daily: false,
             daily_date: None,
             is_hidden: false,
+            is_scratch: false,
             tags: None,
             note_type: None,
             folder_moved_at: moved_at.map(String::from),

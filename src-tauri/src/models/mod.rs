@@ -2164,6 +2164,12 @@ pub struct ManifestEntry {
     /// 这里只让"隐藏状态"也跨端一致；pull 仅做单向恢复（远端隐藏 → 本地也隐藏），不反向取消隐藏。
     #[serde(default)]
     pub is_hidden: bool,
+    /// 是否临时编辑笔记（notes.is_scratch，「临时打开」的外部 .md）。修复漏传 → 电脑上只在
+    /// 「临时文件」面板可见的笔记，拉到手机后成了普通笔记、全堆进「未分类」。
+    /// 与 is_hidden 同策略：pull 只做单向恢复（远端临时 → 本地也临时）。
+    /// 普通笔记不写这个字段，manifest 体积与老客户端读到的 JSON 都不变；旧 manifest → false。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_scratch: bool,
     /// 笔记的标签名列表（按 name 跨端，不携带 id/color/sort_order —— color 是本地偏好不该跨端覆盖）。
     ///
     /// **`Option` 区分"字段缺失"和"显式空"** —— 不用 `Vec<String>` 因为无法区分：

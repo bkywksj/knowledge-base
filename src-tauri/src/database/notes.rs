@@ -202,6 +202,23 @@ impl Database {
         Ok(())
     }
 
+    /// 同步 V1 pull 用：把"临时编辑"标记写成远端的值，不动 `updated_at`（被动接收）。
+    ///
+    /// 修的是「电脑上临时打开的 .md 拉到手机后全堆进未分类」。何时该写由调用方按
+    /// updated_at 判断（见 `sync_v1::pull::scratch_flag_to_apply`）——不像 is_hidden 那样
+    /// 只单向恢复，因为临时笔记能「转正」，转正必须能传到别的端。
+    pub fn sync_note_scratch_state(&self, id: i64, is_scratch: bool) -> Result<(), AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Custom(e.to_string()))?;
+        conn.execute(
+            "UPDATE notes SET is_scratch = ?2 WHERE id = ?1 AND is_scratch != ?2",
+            params![id, is_scratch as i32],
+        )?;
+        Ok(())
+    }
+
     /// 按 stable_uuid 读取笔记的 (is_encrypted, encrypted_blob)（T-S014 同步加密笔记用）
     ///
     /// 返回值含义：
@@ -1065,17 +1082,23 @@ impl Database {
     /// 设置笔记的"临时编辑"标记
     ///
     /// `false` = 转为正式笔记：立刻回到主列表 / 搜索 / 双链。
-    /// 只动这一列，不碰 updated_at —— 归档动作不该让同步误判"本端改过内容"。
+    ///
+    /// 标记真的变了才冒泡 updated_at：这个标记要跨端同步，同步靠 updated_at 判断哪端更新。
+    /// 不冒泡的话，电脑上转正后，手机推上来的旧条目（仍是临时）会在下次拉取时把它标回去。
     pub fn set_note_scratch(&self, id: i64, scratch: bool) -> Result<(), AppError> {
         let conn = self
             .conn
             .lock()
             .map_err(|e| AppError::Custom(e.to_string()))?;
-        let affected = conn.execute(
-            "UPDATE notes SET is_scratch = ?1 WHERE id = ?2 AND is_deleted = 0",
-            params![if scratch { 1 } else { 0 }, id],
+        let flag = if scratch { 1 } else { 0 };
+        let exists = conn.execute(
+            "UPDATE notes SET is_scratch = ?1,
+                    updated_at = CASE WHEN is_scratch != ?1 THEN datetime('now', 'localtime')
+                                      ELSE updated_at END
+             WHERE id = ?2 AND is_deleted = 0",
+            params![flag, id],
         )?;
-        if affected == 0 {
+        if exists == 0 {
             return Err(AppError::NotFound(format!("笔记 {} 不存在", id)));
         }
         Ok(())
@@ -2378,6 +2401,45 @@ mod stable_uuid_tests {
             )
             .unwrap();
         assert!(!note_is_hidden(&db, visible.id));
+    }
+
+    /// set_note_scratch：标记真变了才冒泡 updated_at（让转正能同步到别的端），重复设置不动
+    #[test]
+    fn set_note_scratch_bumps_updated_at_only_on_change() {
+        let db = Database::init(":memory:").unwrap();
+        let n = db
+            .create_note(&crate::models::NoteInput {
+                title: "t".into(),
+                content: "c".into(),
+                folder_id: None,
+            })
+            .unwrap();
+        let ua = |db: &Database| -> String {
+            db.conn_lock()
+                .unwrap()
+                .query_row("SELECT updated_at FROM notes WHERE id = ?1", [n.id], |r| r.get(0))
+                .unwrap()
+        };
+        let set_old = |db: &Database| {
+            db.conn_lock()
+                .unwrap()
+                .execute("UPDATE notes SET updated_at = '2000-01-01 00:00:00' WHERE id = ?1", [n.id])
+                .unwrap();
+        };
+
+        set_old(&db);
+        db.set_note_scratch(n.id, false).unwrap();
+        assert_eq!(ua(&db), "2000-01-01 00:00:00", "标记没变 → 不冒泡");
+
+        db.set_note_scratch(n.id, true).unwrap();
+        assert!(db.get_note_scratch(n.id).unwrap());
+        assert_ne!(ua(&db), "2000-01-01 00:00:00", "标记变了 → 冒泡");
+
+        // pull 侧对齐不动 updated_at
+        set_old(&db);
+        db.sync_note_scratch_state(n.id, false).unwrap();
+        assert!(!db.get_note_scratch(n.id).unwrap());
+        assert_eq!(ua(&db), "2000-01-01 00:00:00");
     }
 
     /// sync_note_hidden_state：远端隐藏 → 本地也隐藏；远端可见 → 本地不动（不反向取消隐藏）

@@ -622,6 +622,22 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
                                 .errors
                                 .push(format!("对齐隐藏标记失败 {}: {}", entry.title, e));
                         }
+                        // 临时笔记标记：电脑上临时打开的 .md 不该在别的端进主列表；
+                        // 转正也要能传过来 —— 按 updated_at 决定听谁的
+                        let local_ua = local_updated_at_by_uuid
+                            .get(entry.stable_id.as_str())
+                            .copied();
+                        if let Some(flag) = super::manifest::scratch_flag_to_apply(
+                            entry.is_scratch,
+                            &entry.updated_at,
+                            local_ua,
+                        ) {
+                            if let Err(e) = db.sync_note_scratch_state(local_id, flag) {
+                                result
+                                    .errors
+                                    .push(format!("对齐临时笔记标记失败 {}: {}", entry.title, e));
+                            }
+                        }
                         // 对齐笔记类型（白板 ↔ 普通笔记）。不对齐的话，别的设备上画的白板
                         // 拉到本机会被当成 Markdown 笔记打开 —— 满屏 JSON，一保存画布就没了。
                         if let Err(e) = crate::services::whiteboard::sync_note_type(
@@ -672,6 +688,14 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
                     entry.is_hidden,
                 ) {
                     Ok(n) => {
+                        // 临时笔记：建出来默认是普通笔记，这里补标记
+                        if entry.is_scratch {
+                            if let Err(e) = db.sync_note_scratch_state(n.id, true) {
+                                result
+                                    .errors
+                                    .push(format!("新建笔记设置临时标记失败 {}: {}", entry.title, e));
+                            }
+                        }
                         // Bug 12a：新建笔记同步标签（旧 manifest tags=None → 跳过）
                         if let Some(tag_names) = entry.tags.as_ref() {
                             if let Err(e) = db.sync_note_tags(n.id, tag_names) {
@@ -1410,6 +1434,7 @@ mod tests {
             is_daily: false,
             daily_date: None,
             is_hidden: false,
+            is_scratch: false,
             tags: None,
             note_type: None,
             folder_moved_at: None,

@@ -752,6 +752,7 @@ mod tests {
             is_daily: false,
             daily_date: None,
             is_hidden: false,
+            is_scratch: false,
             tags: None,
             note_type: None,
             folder_moved_at: None,
