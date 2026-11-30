@@ -15,10 +15,22 @@
  * - 点条目 → 跳转编辑（编辑器里有「转为正式笔记」的提示条）
  * - 转为正式笔记 → 清掉 is_scratch，立刻回到主列表 / 搜索 / 双链
  * - 显示原文件路径 —— 临时文件的身份就是"某个外部 .md"，路径比标题更能认出它
+ * - 移到回收站 / 全部清理 —— 只删知识库里的这份记录，磁盘上的原 .md 不动
+ *   （用户反馈：临时笔记同步到手机后才发现，想删却找不到删除入口）
  */
 import { useCallback, useEffect, useState } from "react";
-import { Modal, List, Button, Empty, Typography, message, Tooltip, Pagination } from "antd";
-import { FileText, BookOpen } from "lucide-react";
+import {
+  Modal,
+  List,
+  Button,
+  Empty,
+  Typography,
+  message,
+  Tooltip,
+  Pagination,
+  Popconfirm,
+} from "antd";
+import { FileText, BookOpen, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { noteApi } from "@/lib/api";
 import { useAppStore } from "@/store";
@@ -39,6 +51,7 @@ export function ScratchFilesModal({ open, onClose }: Props) {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const load = useCallback(async (p: number) => {
     setLoading(true);
@@ -73,6 +86,38 @@ export function ScratchFilesModal({ open, onClose }: Props) {
     }
   }
 
+  async function handleTrash(note: Note) {
+    try {
+      await noteApi.trashBatch([note.id]);
+      message.success(`「${note.title || "未命名"}」已移到回收站，原文件未改动`);
+      void load(page);
+    } catch (e) {
+      message.error(`删除失败: ${e}`);
+    }
+  }
+
+  /** 全部移到回收站。列表接口每页最多 100 条，删掉的会从列表消失，所以反复取第 1 页直到取空 */
+  async function handleTrashAll() {
+    setClearing(true);
+    let done = 0;
+    try {
+      for (;;) {
+        const r = await noteApi.listScratch(1, 100);
+        if (r.items.length === 0) break;
+        const n = await noteApi.trashBatch(r.items.map((x) => x.id));
+        done += n;
+        if (n === 0) break; // 一条都删不掉就别空转
+      }
+      message.success(`已将 ${done} 个临时文件移到回收站，原文件未改动`);
+    } catch (e) {
+      message.error(`清理失败（已处理 ${done} 个）: ${e}`);
+    } finally {
+      setClearing(false);
+      setPage(1);
+      void load(1);
+    }
+  }
+
   function handleOpen(note: Note) {
     onClose();
     navigate(`/notes/${note.id}`);
@@ -87,11 +132,24 @@ export function ScratchFilesModal({ open, onClose }: Props) {
       title="临时文件"
       destroyOnHidden
     >
-      <div style={{ marginBottom: 8 }}>
-        <Text type="secondary" style={{ fontSize: 12 }}>
+      <div className="flex items-start gap-3" style={{ marginBottom: 8 }}>
+        <Text type="secondary" style={{ fontSize: 12, flex: 1 }}>
           以「临时编辑」方式打开的外部 .md。改动照常保存回原文件，
-          但不出现在笔记列表 / 搜索 / 双向链接中。
+          但不出现在笔记列表 / 搜索 / 双向链接中。删除只移除知识库里的记录，原文件不受影响。
         </Text>
+        {total > 0 && (
+          <Popconfirm
+            title={`将全部 ${total} 个临时文件移到回收站？`}
+            description="磁盘上的原 .md 文件不会被删除；同步后其他设备上也会一并移除"
+            okText="全部移到回收站"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleTrashAll()}
+          >
+            <Button size="small" danger loading={clearing} icon={<Trash2 size={13} />}>
+              全部清理
+            </Button>
+          </Popconfirm>
+        )}
       </div>
 
       {!loading && items.length === 0 ? (
@@ -123,6 +181,15 @@ export function ScratchFilesModal({ open, onClose }: Props) {
                       转为正式笔记
                     </Button>
                   </Tooltip>,
+                  <Button
+                    key="trash"
+                    size="small"
+                    type="text"
+                    danger
+                    title="移到回收站（原 .md 文件不受影响）"
+                    icon={<Trash2 size={13} />}
+                    onClick={() => void handleTrash(note)}
+                  />,
                 ]}
               >
                 <List.Item.Meta
