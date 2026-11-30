@@ -3,6 +3,7 @@ type Mammoth = typeof import("mammoth");
 const loadMammoth = (): Promise<Mammoth> => import("mammoth").then((m) => m.default);
 import { noteApi, sourceFileApi, imageApi } from "@/lib/api";
 import { toKbAsset } from "@/lib/assetUrl";
+import { cleanImageAlt } from "@/lib/imgAltRepair";
 import type { Note } from "@/types";
 
 export interface WordImportResult {
@@ -28,11 +29,20 @@ function fileStem(path: string): string {
   return dot > 0 ? base.slice(0, dot) : base;
 }
 
-/** mammoth 把内联图片转成 data URL；后续替换成本地 asset:// */
+/**
+ * mammoth 把内联图片转成 data URL；后续替换成本地 asset://
+ *
+ * alt 必须显式给：不给的话 mammoth 会把 Word 的替代文字原样塞进去，而 Office 自动生成的
+ * 那种带空行（「文本\n\n描述已自动生成」），会让正文按 Markdown 解析时把 <img> 截成两段文字。
+ */
 function imgConvertOption(mammoth: Mammoth) {
   return mammoth.images.imgElement(async (image) => {
     const buf = await image.read("base64");
-    return { src: `data:${image.contentType};base64,${buf}` };
+    return {
+      src: `data:${image.contentType};base64,${buf}`,
+      // 运行时有 altText，只是 mammoth 的类型声明没写
+      alt: cleanImageAlt((image as { altText?: string }).altText),
+    };
   });
 }
 

@@ -30,6 +30,7 @@ import Superscript from "@tiptap/extension-superscript";
 import Subscript from "@tiptap/extension-subscript";
 import { FigureImage } from "./FigureExtension";
 import { ImageLightbox } from "./ImageLightbox";
+import { repairBrokenImgTags } from "@/lib/imgAltRepair";
 import { HeadingFold, HEADING_FOLD_REFRESH, HEADING_FOLD_KEY } from "./HeadingFold";
 import {
   HeadingNumber,
@@ -1773,7 +1774,8 @@ export function TiptapEditor({
       // 编辑器内查找替换（Ctrl+F / Ctrl+H 浮条由父组件接管）
       SearchAndReplace,
     ],
-    content,
+    // Word 导入的旧笔记里有被空行截断的 <img>（显示成源码），解析前先修回
+    content: repairBrokenImgTags(content),
     onCreate: ({ editor }) => {
       // T-011: 初始内容里如果含 $..$ / $$..$$ 字面量，编辑器创建后立即升级为 math 节点
       // 用自定义 migrate 而非官方 `migrateMathStrings`：官方只处理单行 $..$ 且会
@@ -2424,7 +2426,7 @@ export function TiptapEditor({
         }
       }
       isExternalUpdate.current = true;
-      editor.commands.setContent(content, { emitUpdate: false });
+      editor.commands.setContent(repairBrokenImgTags(content), { emitUpdate: false });
       // T-011: 把刚 setContent 进来的 markdown 里的 $..$ / $$..$$ 升级成 math 节点
       // tiptap-markdown 解析后是普通文本，自定义 migrate 同时处理行内 + 多行块级
       try {
