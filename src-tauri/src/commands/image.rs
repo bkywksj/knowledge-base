@@ -156,7 +156,28 @@ pub async fn get_image_blob(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// 把笔记里的图片直接写进系统剪贴板（接收**相对路径**，加密图自动解密）。
+/// 复制到剪贴板可接受的图片路径：笔记图片（images 目录）或任务附件（task_files 目录）。
+///
+/// 只给复制这一个 Command 用，不改 `resolve_image_path` —— 那个还被 `get_image_blob`
+/// 等读图命令共用，没必要一起放宽。任务附件不能放 images 下（孤儿扫描会误删，见
+/// `services::task_attachment` 顶部说明），所以这里单独多放行一个根目录。
+fn resolve_copyable_image_path(state: &AppState, path: &str) -> Result<std::path::PathBuf, String> {
+    if let Ok(abs) = resolve_image_path(state, path) {
+        return Ok(abs);
+    }
+    // 只接受相对路径：rel_to_abs 会拒绝 `..` / 绝对前缀，挡住逃逸出 data_dir
+    let abs = asset_path::rel_to_abs(path, &state.data_dir)?;
+    let task_root =
+        crate::services::task_attachment::TaskAttachmentService::root_dir(&state.data_dir);
+    let task_root_str = format!("{}/", task_root.to_string_lossy().replace('\\', "/"));
+    let abs_str = abs.to_string_lossy().replace('\\', "/");
+    if !abs_str.starts_with(&task_root_str) {
+        return Err(format!("非法路径（不在图片或任务附件目录下）: {}", path));
+    }
+    Ok(abs)
+}
+
+/// 把笔记里的图片 / 任务附件图片直接写进系统剪贴板（接收**相对路径**，加密图自动解密）。
 ///
 /// 为什么要有这个 Command，而不是前端 `navigator.clipboard.write()` 了事：
 /// WebView 的 Async Clipboard API 要求调用时**用户手势仍在有效期内**（Chromium 约 5 秒）。
@@ -186,7 +207,7 @@ pub async fn copy_image_to_clipboard(app: tauri::AppHandle, path: String) -> Res
             use tauri_plugin_clipboard_manager::ClipboardExt;
 
             let state = app.state::<AppState>();
-            let abs = resolve_image_path(&state, &path)?;
+            let abs = resolve_copyable_image_path(&state, &path)?;
             let bytes = ImageService::read_for_render(&state.vault, &abs.to_string_lossy())
                 .map_err(|e| e.to_string())?;
             // 系统剪贴板要的是 RGBA 位图，PNG/JPEG 原字节喂进去没有平台认，必须先解码。

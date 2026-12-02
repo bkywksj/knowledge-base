@@ -27,13 +27,13 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { App as AntdApp, Image, Spin } from "antd";
+import { App as AntdApp, Dropdown, Image, Spin, type MenuProps } from "antd";
 import { Copy, FileText, Paperclip, Plus, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 
-import { taskAttachmentApi } from "@/lib/api";
+import { imageApi, taskAttachmentApi } from "@/lib/api";
 import { resolveAssetSrc, toKbAsset } from "@/lib/assetUrl";
-import { copyImageFromUrl } from "@/lib/copyImage";
+import { copyImageBytes, copyImageFromUrl } from "@/lib/copyImage";
 import { useAppStore } from "@/store";
 import { useAttachmentPreviewStore } from "@/store/attachmentPreview";
 import {
@@ -277,14 +277,55 @@ export default function TaskAttachments({
   const live = taskId != null;
   const tile = size === "small" ? 44 : 64;
 
-  const copyPreviewImage = async (url: string) => {
+  /**
+   * 按渲染地址复制图片。
+   *
+   * 不能直接 `fetch(asset 地址)`：CSP 的 connect-src 不含 `http://asset.localhost`，
+   * fetch 会被拦成 `TypeError: Failed to fetch`（见 lib/audio/reminderSound.ts 同样的说明）。
+   * - 已保存的附件 → 按 rel_path 交给 Rust 读盘写剪贴板，不吃用户手势时限
+   * - 草稿图（blob: 预览）→ File 就在内存里，直接取字节
+   * - 都对不上才退回按地址 fetch
+   */
+  const copyImageBySrc = async (url: string) => {
     try {
-      await copyImageFromUrl(url);
+      const att = items.find(
+        (a) => resolveAssetSrc(toKbAsset(a.rel_path), dataDir) === url,
+      );
+      const draft = att ? undefined : drafts.find((d) => d.previewUrl === url);
+      if (att) {
+        await imageApi.copyToClipboard(att.rel_path);
+      } else if (draft?.file) {
+        await copyImageBytes(new Uint8Array(await draft.file.arrayBuffer()));
+      } else {
+        await copyImageFromUrl(url);
+      }
       message.success("已复制图片");
     } catch (e) {
       message.error(`复制图片失败：${e}`);
     }
   };
+
+  const copyMenu = (url: string): MenuProps => ({
+    items: [{ key: "copy", label: "复制图片", icon: <Copy size={14} /> }],
+    onClick: () => void copyImageBySrc(url),
+  });
+
+  /**
+   * 预览大图也能右键复制。Dropdown 直接包原始 <img>（不加外层），不影响缩放 / 拖动；
+   * zIndex 抬到预览浮层之上，否则菜单会被浮层盖住。
+   */
+  const renderPreviewImage = (
+    original: ReactElement,
+    info: { image: { url: string } },
+  ) => (
+    <Dropdown
+      menu={copyMenu(info.image.url)}
+      trigger={["contextMenu"]}
+      styles={{ root: { zIndex: 2100 } }}
+    >
+      {original}
+    </Dropdown>
+  );
 
   /**
    * 预览工具栏末尾追加「复制」按钮。antd 默认工具栏只有翻转 / 旋转 / 缩放，
@@ -306,7 +347,7 @@ export default function TaskAttachments({
         key="copy"
         className="ant-image-preview-actions-action"
         title="复制图片"
-        onClick={() => void copyPreviewImage(info.image.url)}
+        onClick={() => void copyImageBySrc(info.image.url)}
       >
         <Copy size={18} />
       </div>,
@@ -619,52 +660,66 @@ export default function TaskAttachments({
       <Spin spinning={loading || busy} size="small">
         <div className="flex flex-wrap items-center gap-2">
           <Image.PreviewGroup
-            preview={{ actionsRender: renderPreviewActions }}
+            preview={{
+              actionsRender: renderPreviewActions,
+              imageRender: renderPreviewImage,
+            }}
           >
             {images.map((a) => (
-              <div
+              <Dropdown
                 key={a.id}
-                className="group relative"
-                draggable={editable}
-                onDragStart={(e) =>
-                  e.dataTransfer.setData(REORDER_MIME, String(a.id))
-                }
-                onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes(REORDER_MIME))
-                    e.preventDefault();
-                }}
-                onDrop={(e) => {
-                  const from = Number(e.dataTransfer.getData(REORDER_MIME));
-                  if (!from) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  void moveItem(from, a.id);
-                }}
+                menu={copyMenu(resolveAssetSrc(toKbAsset(a.rel_path), dataDir))}
+                trigger={["contextMenu"]}
               >
-                <Image
-                  src={resolveAssetSrc(toKbAsset(a.rel_path), dataDir)}
-                  alt={a.file_name}
-                  width={tile}
-                  height={tile}
-                  className="rounded object-cover"
-                  styles={{ image: { objectFit: "cover", borderRadius: 4 } }}
-                  preview={{ mask: size === "small" ? null : "查看" }}
-                />
-                {removeBtn(() => void removeItem(a.id))}
-              </div>
+                <div
+                  className="group relative"
+                  draggable={editable}
+                  onDragStart={(e) =>
+                    e.dataTransfer.setData(REORDER_MIME, String(a.id))
+                  }
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes(REORDER_MIME))
+                      e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    const from = Number(e.dataTransfer.getData(REORDER_MIME));
+                    if (!from) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void moveItem(from, a.id);
+                  }}
+                >
+                  <Image
+                    src={resolveAssetSrc(toKbAsset(a.rel_path), dataDir)}
+                    alt={a.file_name}
+                    width={tile}
+                    height={tile}
+                    className="rounded object-cover"
+                    styles={{ image: { objectFit: "cover", borderRadius: 4 } }}
+                    preview={{ mask: size === "small" ? null : "查看" }}
+                  />
+                  {removeBtn(() => void removeItem(a.id))}
+                </div>
+              </Dropdown>
             ))}
             {draftImages.map((d) => (
-              <div key={d.key} className="group relative">
-                <Image
-                  src={d.previewUrl}
-                  alt={d.name}
-                  width={tile}
-                  height={tile}
-                  styles={{ image: { objectFit: "cover", borderRadius: 4 } }}
-                  preview={{ mask: "查看" }}
-                />
-                {removeBtn(() => removeDraft(d.key))}
-              </div>
+              <Dropdown
+                key={d.key}
+                menu={copyMenu(d.previewUrl!)}
+                trigger={["contextMenu"]}
+              >
+                <div className="group relative">
+                  <Image
+                    src={d.previewUrl}
+                    alt={d.name}
+                    width={tile}
+                    height={tile}
+                    styles={{ image: { objectFit: "cover", borderRadius: 4 } }}
+                    preview={{ mask: "查看" }}
+                  />
+                  {removeBtn(() => removeDraft(d.key))}
+                </div>
+              </Dropdown>
             ))}
           </Image.PreviewGroup>
 
