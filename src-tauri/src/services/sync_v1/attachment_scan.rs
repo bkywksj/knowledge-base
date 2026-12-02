@@ -110,12 +110,41 @@ fn looks_like_local_asset(rel: &str) -> bool {
     KNOWN_PREFIXES.iter().any(|p| rel.starts_with(p))
 }
 
-/// URL-decode 简化版：把 `%20` 等还原为字符（笔记里的图片路径可能带 URL 转义）
+/// 把路径里的 Markdown 反斜杠转义去掉（`kb\_assets` → `kb_assets`），再做 URL-decode。
+///
+/// 为什么要反转义：Word 导入的旧笔记里，`<img>` 被 alt 里的空行截成两段纯文本，
+/// 保存时被 tiptap-markdown 转义成 `&lt;img ... src="kb-asset://kb\_assets/..." /&gt;` 落库。
+/// 前端 `repairBrokenImgTags` 加载时会把它修回图片，但库里仍是转义形态；这里不反转义的话
+/// 路径以 `kb\_assets/` 开头，`looks_like_local_asset` 判成「不是本地资产」→ 图片文件永远不上传，
+/// 另一端同步下来图片位置就是空白。
+///
+/// 只去掉紧跟 ASCII 标点的反斜杠（CommonMark 可转义的范围），其余原样保留。
 fn url_decode(s: &str) -> String {
-    urlencoding::decode(s)
+    let mut unescaped = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(&next) = chars.peek() {
+                if next.is_ascii_punctuation() {
+                    unescaped.push(next);
+                    chars.next();
+                    continue;
+                }
+            }
+        }
+        unescaped.push(c);
+    }
+    urlencoding::decode(&unescaped)
         .map(|c| c.into_owned())
-        .unwrap_or_else(|_| s.to_string())
+        .unwrap_or(unescaped)
 }
+
+/// 正文里还留着「转义路径」的笔记（见 [`url_decode`]）。增量扫描每次都把它们带上：
+/// 升级前已经按旧规则扫过（引用数 0），不重扫就永远不会上传这些图片。
+/// 这类笔记很少，用户在编辑器里改动保存一次后正文就是干净的 `<img>`，自然不再命中。
+/// 不走 schema 迁移清 `attachment_scan_at`：升版本会让旧版应用 / MCP 拒绝打开新库，不值当。
+const ESCAPED_ASSET_REF_SQL: &str = "instr(content, 'kb-asset://kb\\_') > 0 \
+     OR instr(content, 'kb-asset://dev-kb\\_') > 0";
 
 /// 从笔记 content 中提取所有"本地资产相对路径"（去重，保持稳定顺序）
 pub fn extract_local_refs(content: &str) -> Vec<String> {
@@ -291,13 +320,16 @@ fn scan_active_notes_inner(
         // 跳过增量扫描、附件引用变更再也扫不到。改 `<>` 后任何 updated_at 变动（变新或
         // 变旧）都触发一次重扫，扫完 mark_scanned 把 scan_at 对齐 → 下次正常跳过。
         let sql = if force_full {
-            "SELECT id FROM notes WHERE is_deleted = 0"
+            "SELECT id FROM notes WHERE is_deleted = 0".to_string()
         } else {
-            "SELECT id FROM notes
-             WHERE is_deleted = 0
-               AND (attachment_scan_at IS NULL OR attachment_scan_at <> updated_at)"
+            format!(
+                "SELECT id FROM notes
+                 WHERE is_deleted = 0
+                   AND (attachment_scan_at IS NULL OR attachment_scan_at <> updated_at
+                        OR {ESCAPED_ASSET_REF_SQL})"
+            )
         };
-        let mut stmt = conn.prepare(sql)?;
+        let mut stmt = conn.prepare(&sql)?;
         // 不能直接把 collect 当 block 返回值（stmt/conn 会比 collect 结果先 drop）
         let rows: Vec<i64> = stmt
             .query_map([], |r| r.get::<_, i64>(0))?
@@ -557,6 +589,50 @@ mod tests {
         let count = scan_note(&db, &tmp, nid, "![](kb_assets/images/不存在.png)").unwrap();
         assert_eq!(count, 0, "文件不存在的引用应被跳过");
         assert!(db.list_attachments_for_note(nid).unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    // ───────── Word 导入旧笔记：被截断后转义落库的 <img>，路径里带 `kb\_assets` ─────────
+
+    #[test]
+    fn extract_kb_asset_markdown_escaped_path() {
+        let s = "前文\n\n&lt;img alt=\"文本\n\n描述已自动生成\" \
+                 src=\"kb-asset://kb\\_assets/images/71/word-1795533811378-7.png\" /&gt;\n\n## 后文";
+        let refs = extract_local_refs(s);
+        assert_eq!(
+            refs,
+            vec!["kb_assets/images/71/word-1795533811378-7.png".to_string()]
+        );
+    }
+
+    #[test]
+    fn escaped_note_rescanned_even_if_already_marked() {
+        let tmp = std::env::temp_dir().join(format!(
+            "kb-attach-escaped-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let img_dir = tmp.join("kb_assets").join("images").join("71");
+        std::fs::create_dir_all(&img_dir).unwrap();
+        std::fs::write(img_dir.join("w.png"), b"PNG").unwrap();
+
+        let db = crate::database::Database::init(":memory:").unwrap();
+        let n = db
+            .create_note(&crate::models::NoteInput {
+                title: "word".into(),
+                content: "&lt;img src=\"kb-asset://kb\\_assets/images/71/w.png\" /&gt;".into(),
+                folder_id: None,
+            })
+            .unwrap();
+        // 模拟「升级前已按旧规则扫过」：scan_at 已对齐 updated_at、引用数 0
+        let updated = note_updated_at(&db, n.id);
+        mark_scanned(&db, n.id, &updated).unwrap();
+
+        let count = scan_all_active_notes(&db, &tmp).unwrap();
+        assert_eq!(count, 1, "含转义路径的笔记应被重扫并识别出图片");
+        let refs = db.list_attachments_for_note(n.id).unwrap();
+        assert_eq!(refs[0].local_rel_path, "kb_assets/images/71/w.png");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
