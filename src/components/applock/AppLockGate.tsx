@@ -3,6 +3,15 @@ import { useAppStore } from "@/store";
 import { AppLockScreen } from "./AppLockScreen";
 
 /**
+ * 必须盖在锁屏之上的弹窗用的 z-index（锁屏 `.kb-lock` 是 3000，antd 弹窗默认 1000）。
+ *
+ * 只给「关窗口 / 退出」流程的弹窗用：锁屏时点关闭按钮，Rust 已 prevent_close，窗口能不能
+ * 关掉全看这几个弹窗；被锁屏盖住的话用户看不见，弹窗还把焦点锁在自己身上，连锁屏密码框都
+ * 输不进去，界面像卡死了一样。其它弹窗（待办提醒等）不要用：它们在锁屏时本就不该露出来。
+ */
+export const ABOVE_APP_LOCK_Z_INDEX = 3100;
+
+/**
  * 触发"用户仍在使用"的活动事件。任一事件发生即重置闲置计时器。
  * passive 监听，不影响滚动/触摸性能。
  */

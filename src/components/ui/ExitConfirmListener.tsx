@@ -5,6 +5,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { exit } from "@tauri-apps/plugin-process";
 import { useTabsStore, type NoteTab } from "@/store/tabs";
 import { noteApi, syncV1Api } from "@/lib/api";
+import { useAppStore } from "@/store";
+import { ABOVE_APP_LOCK_Z_INDEX } from "@/components/applock/AppLockGate";
 
 /** 单个 backend 推送的等待上限 */
 const PER_BACKEND_TIMEOUT_MS = 15_000;
@@ -87,6 +89,8 @@ async function pushAllOnExit(): Promise<{ ok: number; errors: string[] }> {
  */
 export function ExitConfirmListener() {
   const { message } = AntdApp.useApp();
+  // 锁屏中：弹窗照样盖在锁屏上（否则退不出去），但不列出未保存笔记的标题
+  const appLocked = useAppStore((s) => s.appLocked);
   const [dirtyTabs, setDirtyTabs] = useState<NoteTab[]>([]);
   const [exiting, setExiting] = useState(false);
   /** 同步失败兜底弹窗：显示错误 + 强制退出按钮 */
@@ -198,13 +202,15 @@ export function ExitConfirmListener() {
 
   return (
     <>
-      {/* 主弹窗：脏数据保存确认（保存/放弃/取消） */}
+      {/* 主弹窗：脏数据保存确认（保存/放弃/取消）。
+          锁屏时也要盖在锁屏上面（否则退不出去），但不列笔记标题——没解锁不该露出内容 */}
       <Modal
         open={open}
         title={`有 ${dirtyTabs.length} 条笔记尚未保存`}
         onCancel={handleCancel}
         mask={{ closable: !exiting }}
         closable={!exiting}
+        zIndex={ABOVE_APP_LOCK_Z_INDEX}
         footer={[
           <Button key="discard" danger disabled={exiting} onClick={handleDiscardAndExit}>
             放弃修改并退出
@@ -218,13 +224,15 @@ export function ExitConfirmListener() {
         ]}
       >
         <p style={{ marginTop: 0 }}>退出后未保存的修改将丢失。请选择操作：</p>
-        <List
-          size="small"
-          bordered
-          dataSource={dirtyTabs}
-          renderItem={(t) => <List.Item>{t.title || "未命名"}</List.Item>}
-          style={{ maxHeight: 200, overflow: "auto" }}
-        />
+        {!appLocked && (
+          <List
+            size="small"
+            bordered
+            dataSource={dirtyTabs}
+            renderItem={(t) => <List.Item>{t.title || "未命名"}</List.Item>}
+            style={{ maxHeight: 200, overflow: "auto" }}
+          />
+        )}
       </Modal>
 
       {/* 同步失败兜底:让用户决定强制退出还是回去手动处理（失败时窗口已重新显示） */}
@@ -234,6 +242,7 @@ export function ExitConfirmListener() {
         onCancel={() => setSyncFailedErrors(null)}
         closable
         maskClosable={false}
+        zIndex={ABOVE_APP_LOCK_Z_INDEX}
         footer={[
           <Button key="cancel" onClick={() => setSyncFailedErrors(null)}>
             取消（留下处理）

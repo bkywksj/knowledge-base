@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { configApi } from "@/lib/api";
+import { ABOVE_APP_LOCK_Z_INDEX } from "@/components/applock/AppLockGate";
 
 const CFG_KEY = "window.close_action";
 type CloseAction = "ask" | "minimize" | "exit";
@@ -91,6 +92,8 @@ export function CloseRequestedListener() {
       title="关闭窗口"
       onCancel={handleCancel}
       mask={{ closable: false }}
+      // 锁屏时也要看得见：闲置自动锁定后点关闭，这个弹窗曾被锁屏盖住、界面像卡死
+      zIndex={ABOVE_APP_LOCK_Z_INDEX}
       footer={
         <Space>
           <Button onClick={handleMinimize}>最小化到托盘</Button>
