@@ -163,6 +163,8 @@ export function MermaidFullscreenModal({ open, onClose, svgHtml }: Props) {
       footer={null}
       width="92vw"
       style={{ top: 24, paddingBottom: 0 }}
+      // 全屏查看自己定了 body 高度，退出全局弹窗限高
+      wrapClassName="kb-modal-free"
       styles={{ body: { padding: 0, height: "calc(100vh - 96px)" } }}
       title={
         <div className="flex items-center justify-between" style={{ paddingRight: 32 }}>

@@ -257,7 +257,8 @@ export function WhiteboardEditModal({
       confirmLoading={saving}
       width={isMobile ? "100vw" : "90vw"}
       centered={!isMobile}
-      wrapClassName={isMobile ? "m-wb-modal" : undefined}
+      // kb-modal-free：退出全局弹窗限高（画布高度自己算好了，被压缩会让 Excalidraw 量错尺寸）
+      wrapClassName={isMobile ? "m-wb-modal kb-modal-free" : "kb-modal-free"}
       // 画布要尽可能大：白板在小窗口里没法用。
       // pointerEvents 直接写在 body 上而**不是**再套一层 div —— 试过套 div，
       // Excalidraw 挂载时量不到正确高度，画布直接空白（内容其实加载了）。

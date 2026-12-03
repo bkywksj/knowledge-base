@@ -5196,6 +5196,57 @@ body.sidebar-resizing .kb-panel-resizer {
 }
 
 /* ═══════════════════════════════════════════════════════════
+   弹窗统一限高：antd 6 的 Modal 默认不限高，内容一长（如待办详情里贴了大段日志）
+   整个弹窗会撑出屏幕、底部按钮够不着。这里给所有弹窗兜底：
+   - 容器最高 = 视口 - 默认 top(100px) - 底部留白(24px)；居中弹窗上下各留 24px
+   - 标题栏 / 底部按钮固定，只有 body 内部滚动
+   - 自己已设 body maxHeight 的弹窗不受影响（行内样式优先，且更矮）
+   - 需要铺满画布的弹窗（白板、Mermaid 全屏）加 wrapClassName="kb-modal-free" 退出
+   ═══════════════════════════════════════════════════════════ */
+.ant-modal-wrap:not(.kb-modal-free) .ant-modal-container {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 124px);
+  max-height: calc(100dvh - 124px);
+}
+.ant-modal-wrap.ant-modal-centered:not(.kb-modal-free) .ant-modal-container {
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+}
+.ant-modal-wrap:not(.kb-modal-free) .ant-modal-header,
+.ant-modal-wrap:not(.kb-modal-free) .ant-modal-footer {
+  flex-shrink: 0;
+}
+.ant-modal-wrap:not(.kb-modal-free) .ant-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 其它浮层同样兜底限高（antd 只有 Select 自带 listHeight=256，其余都不限）：
+   - 下拉/右键菜单：分类、标签很多时子菜单不再冲出屏幕
+   - Popover：卡片类浮层最高到视口内，超出内部滚动
+   - Tooltip：长备注 / 长描述的提示最高 50vh（鼠标移入提示可滚动） */
+.ant-dropdown-menu {
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ant-popover .ant-popover-container {
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ant-tooltip .ant-tooltip-container {
+  max-height: 50vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ═══════════════════════════════════════════════════════════
    v4 卡片复习（T3-7）—— 原型 .stat / .rv / .rv-side / .cl
    ═══════════════════════════════════════════════════════════ */
 .kb-cards-page {
