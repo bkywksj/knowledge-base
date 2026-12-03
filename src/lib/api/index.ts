@@ -5,6 +5,10 @@ import {
   isEnabled as autostartIsEnabled,
 } from "@tauri-apps/plugin-autostart";
 import type {
+  TaskWidget,
+  TaskWidgetPatch,
+  TaskWidgetView,
+  TaskWidgetColor,
   AiImportOutcome,
   LanSyncStatus,
   Card,
@@ -1664,6 +1668,31 @@ export const asrApi = {
   /** 把录音转为文字 */
   transcribe: (request: TranscribeRequest) =>
     invoke<TranscribeResult>("asr_transcribe_audio", { request }),
+};
+
+/**
+ * 待办桌面便签 API（仅桌面端；移动端没注册这些 Command）。
+ * 配置存本机 JSON，不参与同步；层级 / 关闭由 Rust 侧直接作用到窗口。
+ */
+export const taskWidgetApi = {
+  list: () => invoke<TaskWidget[]>("task_widget_list"),
+  get: (id: number) => invoke<TaskWidget>("task_widget_get", { id }),
+  /** 贴一个列表到桌面；同一个列表已贴过就复用那张并前置 */
+  create: (view: TaskWidgetView, categoryId?: number | null, color?: TaskWidgetColor) =>
+    invoke<TaskWidget>("task_widget_create", {
+      view,
+      categoryId: categoryId ?? null,
+      color: color ?? null,
+    }),
+  update: (id: number, patch: TaskWidgetPatch) =>
+    invoke<TaskWidget>("task_widget_update", { id, patch }),
+  /** 拖动 / 改大小后防抖回写（逻辑像素） */
+  saveBounds: (id: number, x: number, y: number, width: number, height: number) =>
+    invoke<void>("task_widget_save_bounds", { id, x, y, width, height }),
+  /** 关掉这张便签（配置保留，不删任何待办） */
+  close: (id: number) => invoke<void>("task_widget_close", { id }),
+  /** 显示 / 收起全部便签；返回操作后是否显示着 */
+  toggleAll: () => invoke<boolean>("task_widget_toggle_all"),
 };
 
 /** 待办分类 API（一级扁平分类） */

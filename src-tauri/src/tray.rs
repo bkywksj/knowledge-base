@@ -86,6 +86,14 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         true,
         Some("Ctrl+Alt+Space"),
     )?;
+    // 待办桌面便签：有便签显示着就全部收起，否则全部打开（一张都没有时新建「今天」）
+    let task_widgets = MenuItem::with_id(
+        app,
+        "task-widgets",
+        "显示 / 收起桌面便签",
+        true,
+        None::<&str>,
+    )?;
     let open_daily = MenuItem::with_id(app, "open-daily", "打开今日日记", true, None::<&str>)?;
     let open_search = MenuItem::with_id(app, "open-search", "全局搜索", true, Some("Ctrl+K"))?;
     let sep1 = PredefinedMenuItem::separator(app)?;
@@ -129,6 +137,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         &[
             &new_note,
             &quick_add,
+            &task_widgets,
             &open_daily,
             &open_search,
             &sep1,
@@ -196,6 +205,12 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             "quick-add" => {
                 // 快速记一笔悬浮窗：不前置主窗，直接弹独立小窗（应用在后台也能记）
                 let _ = crate::services::popout_window::open_quick_add(app);
+            }
+            "task-widgets" => {
+                let data_dir = app.state::<crate::state::AppState>().data_dir.clone();
+                if let Err(e) = crate::services::task_widget::toggle_all(app, &data_dir) {
+                    log::warn!("[tray] 切换桌面便签失败: {}", e);
+                }
             }
             "open-daily" => {
                 bring_main_to_front(app);

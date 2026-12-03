@@ -42,6 +42,7 @@ const EmergencyReminderPage = lazy(() => import("@/pages/emergency-reminder"));
 const MindMapPopoutPage = lazy(() => import("@/pages/mindmap-popout"));
 const WhiteboardPage = lazy(() => import("@/pages/whiteboard"));
 const PushPopupPage = lazy(() => import("@/pages/push-popup"));
+const TaskWidgetPage = lazy(() => import("@/pages/task-widget"));
 
 /**
  * 懒加载页面的 Suspense 包装。逐个路由包而不是在 RouterProvider 外包一层：
@@ -83,6 +84,12 @@ const router = createHashRouter([
   {
     path: "/push-popup/:logId",
     element: page(<PushPopupPage />),
+    errorElement: <RouteErrorFallback />,
+  },
+  // 待办桌面便签：无边框小窗，不挂 AppLayout（由 services/task_widget.rs 加载）
+  {
+    path: "/task-widget/:id",
+    element: page(<TaskWidgetPage />),
     errorElement: <RouteErrorFallback />,
   },
   // 思维导图独立弹窗：纯导图视图，不挂 AppLayout（由 popout_window.rs::open_mindmap 加载）

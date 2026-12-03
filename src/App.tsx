@@ -160,21 +160,27 @@ function App() {
     // 同上方两个监听的取消标志：严格模式 / 快速 remount 时 cleanup 早于 listen resolve，
     // 不加标志第一次注册的监听永远解不掉，事件触发两次 → 任务列表重复重拉
     let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    listen("tasks:list-refresh", () => {
+    const unlisteners: (() => void)[] = [];
+    const refresh = () => {
       const s = useAppStore.getState();
       s.bumpTasksListRefresh();
       void s.refreshTaskStats();
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
+    };
+    const keep = (fn: () => void) => {
+      if (cancelled) fn();
+      else unlisteners.push(fn);
+    };
+    listen("tasks:list-refresh", refresh).then(keep);
+    // Rust 侧所有待办写操作成功后都会广播（见 commands/tasks.rs notify_changed）。
+    // 主窗口自己发起的修改各页面已经自己刷新过了，跳过，免得列表重拉两遍闪一下；
+    // 桌面便签等其它窗口改的才需要跟上。
+    listen<{ source?: string }>("tasks:changed", (e) => {
+      if (e.payload?.source === "main") return;
+      refresh();
+    }).then(keep);
     return () => {
       cancelled = true;
-      unlisten?.();
+      unlisteners.forEach((fn) => fn());
     };
   }, []);
 

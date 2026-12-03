@@ -108,6 +108,9 @@ pub mod sync_v1_scheduler;
 pub mod tag;
 pub mod task_reminder;
 pub mod task_attachment;
+// 待办桌面便签：多窗口仅桌面端
+#[cfg(desktop)]
+pub mod task_widget;
 pub mod tasks;
 pub mod template;
 pub mod trash;

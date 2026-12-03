@@ -51,6 +51,7 @@ import {
   type ContextMenuEntry,
 } from "@/components/ui/ContextMenuOverlay";
 import { NewTodoButton } from "@/components/NewTodoButton";
+import { PinToDesktopButton } from "@/components/tasks/PinToDesktopButton";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { taskApi, taskCategoryApi } from "@/lib/api";
 import { filterTasksByDateRange } from "@/lib/taskDateFilter";
@@ -628,6 +629,14 @@ function DesktopTasksPage() {
               {multiSelect ? "退出多选" : "多选"}
             </Button>
           )}
+          {/* 桌面便签只有桌面端有（本组件就是桌面版待办页） */}
+          <PinToDesktopButton
+            currentCategory={
+              categoryParam && categoryParam !== "none"
+                ? (categoryMap.get(Number(categoryParam)) ?? null)
+                : null
+            }
+          />
           <NewTodoButton
             onSaved={() => {
               loadTasks();

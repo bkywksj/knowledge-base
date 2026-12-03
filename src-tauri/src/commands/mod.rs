@@ -48,6 +48,9 @@ pub mod sync_v1;
 pub mod system;
 pub mod tags;
 pub mod task_attachment;
+// 待办桌面便签：多窗口仅桌面端
+#[cfg(desktop)]
+pub mod task_widget;
 pub mod tasks;
 pub mod template;
 pub mod trash;

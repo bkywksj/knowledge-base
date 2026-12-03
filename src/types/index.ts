@@ -1621,6 +1621,38 @@ export interface TaskQuery {
   include_overdue?: boolean;
 }
 
+// ─── 待办桌面便签 ─────────────────────────────
+
+/** 便签显示哪些待办：今天（含逾期）/ 重要 / 全部未完成 / 某分类 */
+export type TaskWidgetView = "today" | "important" | "todo" | "category";
+export type TaskWidgetColor = "yellow" | "blue" | "green" | "pink" | "purple" | "dark";
+/** 置顶 / 普通 / 贴桌面（永远在其它窗口下面） */
+export type TaskWidgetLayer = "top" | "normal" | "bottom";
+
+/** 一张便签的配置（Rust services::task_widget::TaskWidget，存本机 JSON，不同步） */
+export interface TaskWidget {
+  id: number;
+  view: TaskWidgetView;
+  categoryId: number | null;
+  color: TaskWidgetColor;
+  layer: TaskWidgetLayer;
+  x: number | null;
+  y: number | null;
+  width: number;
+  height: number;
+  visible: boolean;
+  showDone: boolean;
+}
+
+/** 改便签设置：不传的字段不动 */
+export interface TaskWidgetPatch {
+  view?: TaskWidgetView;
+  categoryId?: number;
+  color?: TaskWidgetColor;
+  layer?: TaskWidgetLayer;
+  showDone?: boolean;
+}
+
 // ─── 待办分类 ─────────────────────────────────
 
 export interface TaskCategory {

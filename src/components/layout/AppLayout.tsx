@@ -475,6 +475,15 @@ export function AppLayout() {
       setPaletteOpen(true);
     }).then((fn) => unlisteners.push(fn));
 
+    // 桌面便签上点「详情 ›」/「在主窗口打开」：便签窗口已经把主窗口唤到前台，这里跳到待办页。
+    // 详情走 ?taskId=N（待办页自动打开编辑框，和 Ctrl+K 搜索点中待办同一条路）。
+    // 只接受 /tasks 开头的路径：事件谁都能发，不让它把主窗口带去别处。
+    listen<string>("task-widget:navigate", (e) => {
+      if (typeof e.payload === "string" && e.payload.startsWith("/tasks")) {
+        navigate(e.payload);
+      }
+    }).then((fn) => unlisteners.push(fn));
+
     // 应用内 ASR 控制器 fallback：当 Ctrl+Shift+Space 触发时焦点不在可注入输入框，
     // controller 会 dispatch window CustomEvent("asr:open_capture") → 这里打开 Modal
     const onAsrOpenCapture = () => setAsrCaptureOpen(true);

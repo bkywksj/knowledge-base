@@ -1105,6 +1105,20 @@ pub fn run() {
                 }
             }
 
+            // 恢复上次贴在桌面的待办便签（不抢焦点；单张失败只记日志）。
+            // 开了「应用启动锁」就不自动恢复：便签不走锁屏门禁，启动即恢复等于没解锁就把待办
+            // 摆在桌面上。这种情况用户进应用后从托盘 / 待办页手动打开。
+            #[cfg(desktop)]
+            {
+                let state = app.state::<AppState>();
+                let locked = services::app_lock::is_set(&state.db).unwrap_or(true);
+                if locked {
+                    log::info!("[task-widget] 已开启应用启动锁，跳过自动恢复桌面便签");
+                } else {
+                    services::task_widget::open_all(app.handle(), &state.data_dir, false);
+                }
+            }
+
             // 开机启动时若带 --start-minimized 参数 且 用户在设置里开启了"启动最小化到托盘"，
             // 则隐藏主窗口到托盘
             // 仅桌面端：移动端无 --start-minimized + 无托盘 + 无 window.hide
@@ -1725,6 +1739,21 @@ pub fn run() {
             commands::tasks::snooze_task_reminder,
             commands::tasks::complete_task_occurrence,
             commands::tasks::search_tasks,
+            // 待办桌面便签（仅桌面端）
+            #[cfg(desktop)]
+            commands::task_widget::task_widget_list,
+            #[cfg(desktop)]
+            commands::task_widget::task_widget_get,
+            #[cfg(desktop)]
+            commands::task_widget::task_widget_create,
+            #[cfg(desktop)]
+            commands::task_widget::task_widget_update,
+            #[cfg(desktop)]
+            commands::task_widget::task_widget_save_bounds,
+            #[cfg(desktop)]
+            commands::task_widget::task_widget_close,
+            #[cfg(desktop)]
+            commands::task_widget::task_widget_toggle_all,
             // 全局快捷键（仅桌面端；移动端无此概念）
             #[cfg(desktop)]
             commands::shortcut::list_shortcut_bindings,

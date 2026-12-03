@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "task-widget",
+  "description": "待办桌面便签的权限（仅匹配 task-widget-* label）：拖动 / 改大小 / 显示自身、读取位置尺寸、收发事件。层级和关闭走 Rust Command。多窗口仅桌面端支持。",
+  "platforms": ["windows", "macOS", "linux"],
+  "windows": ["task-widget-*"],
+  "permissions": [
+    "core:default",
+    "core:window:default",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:event:default",
+    "log:default"
+  ]
+}
