@@ -10301,6 +10301,19 @@ main.ant-layout-content:has(.kb-home) {
 .kb-quick-img:hover button {
   opacity: 1;
 }
+/* 快速记一笔悬浮窗：窗口高度只多给一行，缩略图单行横向滚动，图多了不撑乱窗口 */
+.kb-quick-add-imgs .kb-quick-imgs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-top: 8px;
+}
+.kb-quick-add-imgs .kb-quick-img {
+  flex-shrink: 0;
+}
+/* 应用内快速记一笔弹窗：缩略图与输入框之间留点距离 */
+.ant-modal-body > .kb-quick-imgs {
+  margin-top: 8px;
+}
 
 /* ═══════════════════════════════════════════════════════════
    列表行距（设置里的「列表行距」/ 笔记页「列」按钮）：:root[data-list-density]

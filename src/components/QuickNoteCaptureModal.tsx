@@ -11,6 +11,7 @@
  *   - 极简 UI：标题 + textarea + 一个保存按钮，不打扰心流
  *   - Enter 直接发送（Shift+Enter 换行，模仿 ChatGPT/IM 输入框）
  *   - 关 Modal 立即清空输入（不保留草稿，免得用户混淆）
+ *   - 可粘贴图片：先预览，保存时才存进今天的日记（与首页随手记一致，见 QuickCaptureImages）
  *
  * 跟豆包/划词翻译这类系统级浮窗的区别：
  *   - 它们是 OS 窗口，盖在 WebView 之上
@@ -21,7 +22,7 @@ import { Modal, Input, Button, Space, Typography, App as AntdApp } from "antd";
 import type { InputRef } from "antd";
 import { Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { dailyApi } from "@/lib/api";
+import { QuickImageStrip, captureToToday, useQuickImages } from "@/components/QuickCaptureImages";
 
 const { Text } = Typography;
 
@@ -36,26 +37,31 @@ export function QuickNoteCaptureModal({ open, onClose }: Props) {
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<InputRef>(null);
+  const quickImages = useQuickImages();
+  const { clear: clearImages } = quickImages;
 
   // Modal 每次打开：清空内容 + 聚焦输入框
   useEffect(() => {
     if (open) {
       setText("");
+      clearImages();
       // 等 antd Modal 内部 mount 完成再 focus
       const t = window.setTimeout(() => inputRef.current?.focus(), 50);
       return () => window.clearTimeout(t);
     }
-  }, [open]);
+  }, [open, clearImages]);
 
   async function handleSubmit() {
     const trimmed = text.trim();
-    if (!trimmed) {
+    if (!trimmed && quickImages.images.length === 0) {
       message.warning("内容不能为空");
       return;
     }
+    if (saving) return;
     setSaving(true);
     try {
-      const dailyId = await dailyApi.appendQuickCapture(trimmed);
+      const dailyId = await captureToToday(trimmed, quickImages.images);
+      clearImages();
       message.success({
         content: (
           <span>
@@ -101,8 +107,9 @@ export function QuickNoteCaptureModal({ open, onClose }: Props) {
         ref={inputRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="想到什么就写什么，回车保存到今天的日记…"
+        placeholder="想到什么就写什么，回车保存到今天的日记…（可粘贴图片）"
         autoSize={{ minRows: 4, maxRows: 12 }}
+        onPaste={quickImages.onPaste}
         // Enter 保存 / Shift+Enter 换行（输入框常见约定）
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -114,6 +121,7 @@ export function QuickNoteCaptureModal({ open, onClose }: Props) {
           }
         }}
       />
+      <QuickImageStrip images={quickImages.images} onRemove={quickImages.remove} />
       <div
         style={{
           display: "flex",
@@ -123,7 +131,7 @@ export function QuickNoteCaptureModal({ open, onClose }: Props) {
         }}
       >
         <Text type="secondary" style={{ fontSize: 12 }}>
-          Enter 保存 · Shift+Enter 换行 · Esc 关闭
+          Enter 保存 · Shift+Enter 换行 · 可粘贴图片 · Esc 关闭
         </Text>
         <Space>
           <Button onClick={onClose}>取消</Button>

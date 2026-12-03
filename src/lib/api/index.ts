@@ -721,9 +721,10 @@ export const dailyApi = {
     invoke<[string | null, string | null]>("get_daily_neighbors", { date }),
   /** 列出全部日记（轻量元数据），前端按年月分组 */
   listAll: () => invoke<DailyEntry[]>("list_all_dailies"),
-  /** 快速记一笔：追加带时间戳的 callout 块到今天的日记末尾，返回当天日记 id */
-  appendQuickCapture: (text: string) =>
-    invoke<number>("append_quick_capture", { text }),
+  /** 快速记一笔：带 [HH:MM] 时间戳追加到今天的日记末尾，返回当天日记 id。
+   *  images：已用 imageApi.save 存进今天日记的图片相对路径（可选，有图时 text 可为空） */
+  appendQuickCapture: (text: string, images?: string[]) =>
+    invoke<number>("append_quick_capture", { text, images: images ?? null }),
   /** 扫描库里「文件夹名是日期」的普通笔记，生成历史日记转换计划。
    *  只读，不改数据 —— 前端拿它渲染预览，用户确认后再调 applyConvert。 */
   scanConvert: () => invoke<DailyConvertPlan>("scan_daily_convert"),

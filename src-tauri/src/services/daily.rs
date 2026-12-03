@@ -51,10 +51,29 @@ impl DailyService {
     /// 和首页记出来的条目混在同一篇日记里，蓝框 + 图标显得突兀（用户反馈）；旧日记里的 callout
     /// 条目不改写，手机日记时间线（dailyTimeline.ts）仍认得。
     ///
+    /// `images`：已经存进今天日记素材目录的图片（`save_note_image` 返回的相对路径），
+    /// 每张一段 `<p><img src="kb-asset://…"></p>` 接在时间戳那条后面（与首页随手记同写法）。
+    /// 有图时文字可以为空。
+    ///
     /// 返回当天日记的 id —— 前端可选择性跳转过去查看效果。
-    pub fn append_quick_capture(db: &Database, text: &str) -> Result<i64, AppError> {
+    pub fn append_quick_capture(
+        db: &Database,
+        text: &str,
+        images: &[String],
+    ) -> Result<i64, AppError> {
         let text = text.trim();
-        if text.is_empty() {
+        // 只认素材目录里的普通相对路径：不许跳出目录、不许带引号 / 尖括号（拼进属性里会破坏 HTML）
+        let images: Vec<&str> = images
+            .iter()
+            .map(|s| s.trim().trim_start_matches('/'))
+            .filter(|s| !s.is_empty())
+            .collect();
+        for p in &images {
+            if p.contains("..") || p.contains(['"', '<', '>', '\n', '\r']) {
+                return Err(AppError::InvalidInput(format!("图片路径不合法: {}", p)));
+            }
+        }
+        if text.is_empty() && images.is_empty() {
             return Err(AppError::InvalidInput("内容不能为空".into()));
         }
 
@@ -74,7 +93,15 @@ impl DailyService {
             .map(esc)
             .collect::<Vec<_>>()
             .join("<br>");
-        let block = format!("<p><strong>[{}]</strong> {}</p>", now, body);
+        let mut block = if body.is_empty() {
+            format!("<p><strong>[{}]</strong></p>", now)
+        } else {
+            format!("<p><strong>[{}]</strong> {}</p>", now, body)
+        };
+        // 图片紧跟在同一行：不插空行，和时间戳保持在同一个 raw HTML 块里
+        for p in &images {
+            block.push_str(&format!("<p><img src=\"kb-asset://{}\"></p>", p.replace('&', "&amp;")));
+        }
 
         // 与已有内容之间留一个空行，确保 markdown-it 把它当作独立的 HTML 块解析
         let new_content = if note.content.is_empty() {
@@ -129,11 +156,32 @@ mod tests {
     #[test]
     fn quick_capture_uses_bracket_stamp_like_home() {
         let db = Database::init(":memory:").unwrap();
-        let id = DailyService::append_quick_capture(&db, "第一行\n\n<b>第二行</b>").unwrap();
+        let id = DailyService::append_quick_capture(&db, "第一行\n\n<b>第二行</b>", &[]).unwrap();
         let content = db.get_note(id).unwrap().unwrap().content;
         assert!(!content.contains("data-callout"));
         let block = content.rsplit("\n\n").next().unwrap();
         assert!(block.starts_with("<p><strong>["), "{block}");
         assert!(block.ends_with("</strong> 第一行<br>&lt;b&gt;第二行&lt;/b&gt;</p>"), "{block}");
+    }
+
+    /// 带图：可以没有文字；图片接在时间戳后面、同一个块；非法路径拒绝
+    #[test]
+    fn quick_capture_with_images() {
+        let db = Database::init(":memory:").unwrap();
+        let imgs = vec!["kb_assets/images/1/a.png".to_string(), "/kb_assets/images/1/b.png".to_string()];
+        let id = DailyService::append_quick_capture(&db, "", &imgs).unwrap();
+        let content = db.get_note(id).unwrap().unwrap().content;
+        let block = content.rsplit("\n\n").next().unwrap();
+        assert!(block.starts_with("<p><strong>["), "{block}");
+        assert!(
+            block.ends_with(
+                "</strong></p><p><img src=\"kb-asset://kb_assets/images/1/a.png\"></p><p><img src=\"kb-asset://kb_assets/images/1/b.png\"></p>"
+            ),
+            "{block}"
+        );
+
+        assert!(DailyService::append_quick_capture(&db, "  ", &[]).is_err());
+        assert!(DailyService::append_quick_capture(&db, "x", &["../etc/x.png".into()]).is_err());
+        assert!(DailyService::append_quick_capture(&db, "x", &["a\" onerror=\"x.png".into()]).is_err());
     }
 }

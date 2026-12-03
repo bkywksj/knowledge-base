@@ -6,6 +6,7 @@
  *
  * 交互（沿用 QuickNoteCaptureModal 的约定，但宿主是独立窗口而非 antd Modal）：
  *   - 自动聚焦输入框，敲字 → Enter 追加到今日日记（Shift+Enter 换行）
+ *   - 可粘贴图片：先预览，保存时才存进今天的日记；有图时窗口长高一行缩略图，清空后缩回
  *   - 保存成功 → 清空 + 隐藏窗口（hide 不销毁，下次秒开）
  *   - Esc / 失焦 → 隐藏窗口（记完即走）
  *   - 顶部细条 data-tauri-drag-region 可拖动窗口
@@ -13,11 +14,17 @@
  * Why 隐藏不关闭：窗口复用，避免每次重建 WebView 的几百 ms 白屏。
  */
 import { useState, useRef, useEffect } from "react";
+import { LogicalSize } from "@tauri-apps/api/dpi";
 import { Input, Button, App as AntdApp, theme as antdTheme } from "antd";
 import type { InputRef } from "antd";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Sparkles, X } from "lucide-react";
-import { dailyApi } from "@/lib/api";
+import { QuickImageStrip, captureToToday, useQuickImages } from "@/components/QuickCaptureImages";
+
+/** 窗口尺寸：与 Rust popout_window::open_quick_add 的 inner_size 一致；有图时加一行缩略图 */
+const WIN_W = 560;
+const WIN_H = 240;
+const WIN_H_WITH_IMAGES = 308;
 
 export default function QuickAddPage() {
   const { token } = antdTheme.useToken();
@@ -25,6 +32,9 @@ export default function QuickAddPage() {
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<InputRef>(null);
+  const quickImages = useQuickImages();
+  const { clear: clearImages } = quickImages;
+  const hasImages = quickImages.images.length > 0;
   // 挂载后短暂忽略失焦隐藏，避免窗口刚弹出、焦点还没稳定时被误隐藏
   const readyRef = useRef(false);
 
@@ -57,6 +67,7 @@ export default function QuickAddPage() {
     void win.onFocusChanged(({ payload: focused }) => {
       if (focused) {
         setText("");
+        clearImages();
         focusInput();
       } else if (readyRef.current) {
         // 点到别处 → 收起（与滴答清单一致）
@@ -72,18 +83,27 @@ export default function QuickAddPage() {
       window.clearTimeout(t);
       unlisten?.();
     };
-  }, []);
+  }, [clearImages]);
+
+  // 有图时窗口长高一行缩略图，没图缩回原尺寸（窗口不让用户拖大小，这里由代码调）
+  useEffect(() => {
+    void getCurrentWindow()
+      .setSize(new LogicalSize(WIN_W, hasImages ? WIN_H_WITH_IMAGES : WIN_H))
+      .catch(() => {});
+  }, [hasImages]);
 
   async function handleSubmit() {
     const trimmed = text.trim();
-    if (!trimmed) {
+    if (!trimmed && !hasImages) {
       message.warning("内容不能为空");
       return;
     }
+    if (saving) return;
     setSaving(true);
     try {
-      await dailyApi.appendQuickCapture(trimmed);
+      await captureToToday(trimmed, quickImages.images);
       setText("");
+      clearImages();
       hideWindow();
     } catch (e) {
       message.error(`保存失败: ${e}`);
@@ -130,7 +150,8 @@ export default function QuickAddPage() {
           ref={inputRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="想到什么就写什么，回车记入今天的日记…"
+          placeholder="想到什么就写什么，回车记入今天的日记…（可粘贴图片）"
+          onPaste={quickImages.onPaste}
           autoSize={{ minRows: 3, maxRows: 6 }}
           variant="borderless"
           style={{
@@ -153,9 +174,12 @@ export default function QuickAddPage() {
             }
           }}
         />
+        <div className="kb-quick-add-imgs shrink-0">
+          <QuickImageStrip images={quickImages.images} onRemove={quickImages.remove} />
+        </div>
         <div className="flex items-center justify-between mt-2 shrink-0">
           <span style={{ fontSize: 11, color: token.colorTextQuaternary }}>
-            Enter 保存 · Shift+Enter 换行 · Esc 关闭
+            Enter 保存 · Shift+Enter 换行 · 可粘贴图片 · Esc 关闭
           </span>
           <Button type="primary" size="small" loading={saving} onClick={handleSubmit}>
             记入今日

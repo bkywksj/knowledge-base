@@ -16,6 +16,7 @@
     "core:window:allow-set-focus",
     "core:window:allow-start-dragging",
     "core:window:allow-set-always-on-top",
+    "core:window:allow-set-size",
     "opener:default",
     "opener:allow-reveal-item-in-dir",
     {

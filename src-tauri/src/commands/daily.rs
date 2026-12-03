@@ -47,14 +47,17 @@ pub fn list_all_dailies(state: tauri::State<'_, AppState>) -> Result<Vec<DailyEn
     DailyService::list_all(&state.db).map_err(|e| e.to_string())
 }
 
-/// 快速记一笔：追加带时间戳的 callout 块到今天的日记末尾。
+/// 快速记一笔：带 `[HH:MM]` 时间戳追加到今天的日记末尾。
+/// `images` 可选：已用 `save_note_image` 存进今天日记的图片相对路径，接在这条后面。
 /// 返回当天日记的 id（前端可决定是否跳转）。
 #[tauri::command]
 pub fn append_quick_capture(
     state: tauri::State<'_, AppState>,
     text: String,
+    images: Option<Vec<String>>,
 ) -> Result<i64, String> {
-    DailyService::append_quick_capture(&state.db, &text).map_err(|e| e.to_string())
+    DailyService::append_quick_capture(&state.db, &text, images.as_deref().unwrap_or(&[]))
+        .map_err(|e| e.to_string())
 }
 
 /// 扫描库里「文件夹名是日期」的普通笔记，生成历史日记转换计划。
