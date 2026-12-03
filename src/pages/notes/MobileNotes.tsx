@@ -31,6 +31,7 @@ import { TAG_COLORS } from "@/components/TagColorPicker";
 import { MSheet } from "@/components/mobile/MSheet";
 import { QuickCreateSheet } from "@/components/mobile/QuickCreate";
 import { aiChatApi, folderApi, linkApi, noteApi, tagApi, trashApi, whiteboardApi } from "@/lib/api";
+import { setNoteSequence } from "@/lib/noteSequence";
 import { useAppStore } from "@/store";
 import { createMindMapAndOpen } from "@/lib/noteCreator";
 import type { Folder, Note, NoteQuery, NoteTagBrief, Tag } from "@/types";
@@ -431,6 +432,11 @@ export function MobileNotes() {
   const pinned = isRoot && sortBy === "default" ? notes.filter((n) => n.is_pinned) : [];
   const rest = isRoot && sortBy === "default" ? notes.filter((n) => !n.is_pinned) : notes;
   const locationName = isUncategorized ? "未分类" : current?.name ?? "全部笔记";
+  /** 打开笔记：登记当前列表的顺序（置顶在前，同屏幕上看到的），阅读模式左右滑按它切篇 */
+  const openNote = (n: Note) => {
+    setNoteSequence([...pinned, ...rest], { query, total });
+    navigate(`/notes/${n.id}`);
+  };
 
   return (
     <div className="mx-auto w-full max-w-[860px] pb-8">
@@ -570,12 +576,12 @@ export function MobileNotes() {
                     <div className="m-t-cap mb-1.5 flex items-center gap-1">
                       <Pin size={12} /> 置顶
                     </div>
-                    <NoteGroup notes={pinned} extra={rowExtra} onOpen={(n) => navigate(`/notes/${n.id}`)} onMenu={setSheetNote} onMove={(n) => setMoveTarget({ kind: "note", note: n })} onDelete={deleteNote} />
+                    <NoteGroup notes={pinned} extra={rowExtra} onOpen={openNote} onMenu={setSheetNote} onMove={(n) => setMoveTarget({ kind: "note", note: n })} onDelete={deleteNote} />
                     {rest.length > 0 && <div className="m-t-cap mt-4 mb-1.5">最近</div>}
                   </>
                 )}
                 {rest.length > 0 && (
-                  <NoteGroup notes={rest} extra={rowExtra} onOpen={(n) => navigate(`/notes/${n.id}`)} onMenu={setSheetNote} onMove={(n) => setMoveTarget({ kind: "note", note: n })} onDelete={deleteNote} />
+                  <NoteGroup notes={rest} extra={rowExtra} onOpen={openNote} onMenu={setSheetNote} onMove={(n) => setMoveTarget({ kind: "note", note: n })} onDelete={deleteNote} />
                 )}
                 {notes.length < total && (
                   <button

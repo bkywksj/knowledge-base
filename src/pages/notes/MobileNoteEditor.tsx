@@ -41,6 +41,8 @@ import { aiChatApi, attachmentApi, folderApi, imageApi, linkApi, noteApi, tagApi
 import { useAppStore } from "@/store";
 import type { Folder, Note, Tag } from "@/types";
 import { useKeyboardInset } from "@/hooks/useKeyboardInset";
+import { useSwipeNoteNav, type SwipeDir } from "@/hooks/useSwipeNoteNav";
+import { getNeighbors, isSwipeNavEnabled, type Neighbors } from "@/lib/noteSequence";
 import { resolveNoteTitle } from "@/lib/noteTitle";
 import { fileToBase64 } from "@/lib/quickNote";
 import { toKbAsset, toKbAssetHref } from "@/lib/assetUrl";
@@ -72,6 +74,9 @@ const MobileMindMap = lazy(() => import("@/components/mobile/MobileMindMap").the
  * - 加密笔记手机端解不了密，拿到的是占位内容 → 只读，防止把占位内容存回去
  *
  * 自动保存：停止输入 1.2s 后保存；返回按钮立即落盘；离开页面（手势返回等）兜底保存。
+ *
+ * 阅读模式下左右滑切换上一篇 / 下一篇（编辑模式不响应，防止打字时误切）：
+ * 顺序见 lib/noteSequence，手势判定见 hooks/useSwipeNoteNav。切换用 replace，返回键直接回列表。
  */
 
 const AUTOSAVE_DELAY_MS = 1200;
@@ -164,6 +169,9 @@ export function MobileNoteEditor() {
   const titleRef = useRef("");
   const contentRef = useRef("");
   const noteRef = useRef<Note | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  /** 上一篇 / 下一篇（阅读模式左右滑用） */
+  const [neighbors, setNeighbors] = useState<Neighbors>({ prev: null, next: null, search: "" });
 
   const readOnly = !!note?.is_encrypted;
 
@@ -560,6 +568,50 @@ export function MobileNoteEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note]);
 
+  // ─── 阅读模式左右滑切篇 ───
+  const swipeEnabled = isSwipeNavEnabled() && (readingMode || readOnly) && !!note;
+  useEffect(() => {
+    if (!swipeEnabled || !note) {
+      setNeighbors({ prev: null, next: null, search: "" });
+      return;
+    }
+    let alive = true;
+    getNeighbors(note)
+      .then((n) => alive && setNeighbors(n))
+      .catch(() => alive && setNeighbors({ prev: null, next: null, search: "" }));
+    return () => {
+      alive = false;
+    };
+    // 只在换篇 / 开关变化时重算；同一篇里置顶、改标题不重算
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note?.id, swipeEnabled]);
+
+  // 换篇后回到顶部（组件不重建，滚动位置会沿用上一篇的）
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [note?.id]);
+
+  const goNeighbor = useCallback(
+    async (dir: SwipeDir) => {
+      const target = dir === "next" ? neighbors.next : neighbors.prev;
+      if (!target) return;
+      await flush();
+      // replace：连续滑过好几篇，返回仍是一步回到列表
+      navigate(`/notes/${target.id}${neighbors.search}`, { replace: true });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [neighbors, navigate],
+  );
+
+  const swipe = useSwipeNoteNav(mainRef, {
+    enabled: swipeEnabled,
+    hasPrev: !!neighbors.prev,
+    hasNext: !!neighbors.next,
+    onSwipe: (dir) => void goNeighbor(dir),
+    onEdge: (dir) => message.info(dir === "next" ? "已经是最后一篇" : "已经是第一篇"),
+    resetKey: note?.id,
+  });
+
   if (Number.isNaN(noteId)) {
     return <div className="m-t-meta p-4 text-center">笔记 ID 无效</div>;
   }
@@ -623,7 +675,28 @@ export function MobileNoteEditor() {
         </button>
       </header>
 
-      <main className="m-gutter flex-1 overflow-y-auto pb-16">
+      {/* 左右滑时从边上露出「上一篇 / 下一篇：标题」 */}
+      {swipeEnabled && swipe.offset !== 0 && (
+        <SwipeHint
+          side={swipe.offset > 0 ? "left" : "right"}
+          item={swipe.offset > 0 ? neighbors.prev : neighbors.next}
+          progress={Math.min(1, Math.abs(swipe.offset) / 120)}
+        />
+      )}
+
+      <main
+        ref={mainRef}
+        className="m-gutter flex-1 overflow-y-auto pb-16"
+        style={
+          swipe.offset !== 0 || swipe.animMs
+            ? {
+                transform: `translateX(${swipe.offset}px)`,
+                transition: swipe.animMs ? `transform ${swipe.animMs}ms ease-out` : undefined,
+                willChange: "transform",
+              }
+            : undefined
+        }
+      >
         <TitleField
           value={title}
           readOnly={readOnly || readingMode}
@@ -1015,6 +1088,27 @@ function SaveBadge({ status }: { status: SaveStatus }) {
       <span className="m-dot" style={{ width: 6, height: 6, background: dirty ? "var(--m-ink4)" : "var(--m-ok)" }} />
       {dirty ? "未保存" : "已保存"}
     </span>
+  );
+}
+
+/** 左右滑时边上的提示：有下一篇显示标题，到头了显示「没有了」 */
+function SwipeHint({ side, item, progress }: { side: "left" | "right"; item: { title: string } | null; progress: number }) {
+  return (
+    <div
+      className="pointer-events-none fixed top-1/2 z-[51] max-w-[42vw] -translate-y-1/2 rounded-[var(--m-r-l)] px-3 py-2 text-[13px] leading-[1.4]"
+      style={{
+        [side]: 8,
+        opacity: progress,
+        background: "var(--m-well)",
+        color: item ? "var(--m-ink2)" : "var(--m-ink3)",
+        textAlign: side === "left" ? "left" : "right",
+      }}
+    >
+      <div className="m-t-cap">{side === "left" ? "上一篇" : "下一篇"}</div>
+      <div className="line-clamp-2 font-semibold" style={{ color: item ? "var(--m-ink)" : undefined }}>
+        {item ? item.title || "无标题" : side === "left" ? "已经是第一篇" : "已经是最后一篇"}
+      </div>
+    </div>
   );
 }
 

@@ -6,6 +6,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
 import {
+  ArrowLeftRight,
   BookOpenText,
   Boxes,
   Cloud,
@@ -43,7 +44,8 @@ import { themes, type ThemeMeta } from "@/theme/tokens";
 import { MOBILE_TAB_REGISTRY, type MobileTabKey } from "@/lib/mobileTabRegistry";
 import { BOTTOM_ITEMS, MAIN_GROUPS, type ActivityItem } from "@/components/layout/ActivityBar";
 import { useLongPress } from "@/hooks/useLongPress";
-import { MGroup, MRow, MSectionHeader } from "@/components/mobile/primitives";
+import { MGroup, MRow, MSectionHeader, MSwitch } from "@/components/mobile/primitives";
+import { isSwipeNavEnabled, setSwipeNavEnabled } from "@/lib/noteSequence";
 import { MSheet, PickRow } from "@/components/mobile/MSheet";
 import { ActionSheet, type ActionSheetItem } from "@/components/mobile/ActionSheet";
 import { MobileAiModelsSheet } from "@/components/ai/MobileAiModelsSheet";
@@ -84,6 +86,8 @@ export function MobileMe() {
   const [backends, setBackends] = useState<SyncBackend[] | null>(null);
   const [version, setVersion] = useState<string>("");
   const [themeOpen, setThemeOpen] = useState(false);
+  /** 阅读模式左右滑切换笔记 */
+  const [swipeNav, setSwipeNav] = useState(isSwipeNavEnabled);
   const [modelsOpen, setModelsOpen] = useState(false);
   const onModelsChanged = useCallback((n: number) => setCounts((c) => ({ ...c, modelCount: n })), []);
   const [tabFor, setTabFor] = useState<ActivityItem | null>(null);
@@ -441,6 +445,19 @@ export function MobileMe() {
           </MRow>
           <MRow icon={<Boxes size={20} style={iconStyle} />} chevron onClick={() => navigate("/feature-toggle")}>
             功能模块与底部 Tab
+          </MRow>
+          <MRow
+            icon={<ArrowLeftRight size={20} style={iconStyle} />}
+            right={<MSwitch on={swipeNav} />}
+            role="switch"
+            aria-checked={swipeNav}
+            onClick={() => {
+              const next = !swipeNav;
+              setSwipeNavEnabled(next);
+              setSwipeNav(next);
+            }}
+          >
+            阅读时左右滑切换笔记
           </MRow>
         </MGroup>
 

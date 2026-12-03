@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Eye, EyeOff, FileText, Trash2 } from "lucide-react";
 import { Modal, message } from "antd";
 import { folderApi, hiddenApi, hiddenPinApi, noteApi, trashApi } from "@/lib/api";
+import { setNoteSequence } from "@/lib/noteSequence";
 import type { Folder, Note } from "@/types";
 import { useAppStore } from "@/store";
 import { relativeTime } from "@/lib/utils";
@@ -159,7 +160,11 @@ export function MobileHidden() {
                       note={n}
                       folder={folderName(n.folder_id)}
                       divider={i > 0}
-                      onOpen={() => navigate(`/notes/${n.id}`)}
+                      onOpen={() => {
+                        // 只在隐藏笔记之间切篇，不会滑到普通笔记去
+                        setNoteSequence(items);
+                        navigate(`/notes/${n.id}`);
+                      }}
                       onUnhide={() => void unhide(n)}
                       onMenu={() => setSheetNote(n)}
                     />

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { message } from "antd";
 import { Check, ChevronDown, ChevronUp, Cloud, PencilLine, Pin, Search, SendHorizontal } from "lucide-react";
 import { cardApi, folderApi, noteApi, systemApi, taskApi, taskCategoryApi } from "@/lib/api";
+import { setNoteSequence } from "@/lib/noteSequence";
 import { listUserSyncBackends } from "@/lib/mobileSyncBackends";
 import { lunarLabel } from "@/lib/lunarLabel";
 import { appendQuickNoteToDaily } from "@/lib/mobileQuickNote";
@@ -346,7 +347,11 @@ export function MobileHome() {
             <div className="m-hscroll mt-2.5">
               <div className="m-gutter flex w-max gap-3 pb-3">
                 {data.notes.map((n) => (
-                  <NoteCard key={n.id} note={n} folderName={n.folder_id != null ? data.folderNames.get(n.folder_id) : undefined} onOpen={() => navigate(`/notes/${n.id}`)} />
+                  <NoteCard key={n.id} note={n} folderName={n.folder_id != null ? data.folderNames.get(n.folder_id) : undefined} onOpen={() => {
+                      // 「继续编辑」这一排的顺序：阅读模式左右滑按它切篇
+                      setNoteSequence(data.notes);
+                      navigate(`/notes/${n.id}`);
+                    }} />
                 ))}
               </div>
             </div>

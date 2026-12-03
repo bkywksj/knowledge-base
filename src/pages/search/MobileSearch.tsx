@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Calendar, Check, Folder as FolderIcon, Search as SearchIcon, Tag as TagIcon, XCircle } from "lucide-react";
 import { message } from "antd";
 import { folderApi, linkApi, searchApi, tagApi, taskApi } from "@/lib/api";
+import { setNoteSequence } from "@/lib/noteSequence";
 import { useLongPress } from "@/hooks/useLongPress";
 import { useAppStore } from "@/store";
 import { relativeTime } from "@/lib/utils";
@@ -342,7 +343,12 @@ export function MobileSearch() {
                       path={r.folder_id != null ? paths.get(r.folder_id) ?? "" : "未分类"}
                       backlinks={backlinks.get(r.id) ?? 0}
                       divider={i > 0}
-                      onClick={() => navigate(`/notes/${r.id}?q=${encodeURIComponent(q)}`)}
+                      onClick={() => {
+                        // 登记全部命中的顺序：阅读模式左右滑在搜索结果里切篇，也带着 ?q= 高亮
+                        const search = `?q=${encodeURIComponent(q)}`;
+                        setNoteSequence(notes, { search });
+                        navigate(`/notes/${r.id}${search}`);
+                      }}
                     />
                   ))}
                 </MGroup>
