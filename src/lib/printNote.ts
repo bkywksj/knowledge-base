@@ -367,6 +367,7 @@ function stripEditingArtifacts(root: HTMLElement): void {
     ".tiptap-toolbar", // 格式工具栏（理论上不在 view.dom 内，保险起见）
     ".kb-ai-bar", // 划词 AI 浮条
     ".tiptap-video-toolbar", // 视频节点的播放/加时间戳控制条
+    ".tiptap-video-issue", // 视频播放异常 / 转换进度提示条
     ".ProseMirror-gapcursor", // 块间空隙光标
     ".ProseMirror-separator", // 零宽分隔符
     "[data-node-view-toolbar]", // 通用节点视图工具栏约定

@@ -1644,6 +1644,8 @@ pub fn run() {
             commands::videos::save_video_from_path,
             commands::videos::delete_note_videos,
             commands::videos::get_videos_dir,
+            commands::videos::probe_video,
+            commands::videos::transcode_video,
             // 附件模块（PDF/Office/ZIP/音视频等通用文件）
             commands::attachment::save_note_attachment,
             commands::attachment::save_note_attachment_from_path,

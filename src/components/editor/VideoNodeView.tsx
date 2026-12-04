@@ -8,13 +8,26 @@
  *
  * 跳转高亮：外部触发 setAttribute("data-highlight","true") 后 1.2s 自动移除（CSS 动画）
  */
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
+import { listen } from "@tauri-apps/api/event";
 import { Button, Input, Tooltip, message } from "antd";
 import { MapPin, Pencil, Check, X, Scissors } from "lucide-react";
 import { insertVideoTimestamp } from "./VideoTimestamp";
-
+import { videoApi } from "@/lib/api";
+import { parseKbAsset, toKbAsset } from "@/lib/assetUrl";
+import { takeFreshVideo } from "@/lib/freshVideos";
 import { useEditorEditable } from "./useEditorEditable";
+
+/** 同一视频正在转码的任务（按相对路径去重：同一文件插了两次 / NodeView 重复挂载时只转一次） */
+const inflightTranscodes = new Map<string, Promise<string>>();
+
+interface TranscodeProgress {
+  rel: string;
+  stage: "download" | "transcode";
+  percent: number;
+}
+
 export function VideoNodeView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
   const src: string = (node.attrs.src as string | null) ?? "";
   const id: string = (node.attrs.id as string | null) ?? "";
@@ -25,6 +38,22 @@ export function VideoNodeView({ node, updateAttributes, editor, getPos }: NodeVi
   // 区间时间戳「两次打点」的待定起点：null=未开始；数字=已记起点 A，等第二次点记终点 B
   const [rangeStart, setRangeStart] = useState<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  // 播放异常提示：
+  //  - "no-picture"：元数据读到了（有时长、能出声）但画面宽高为 0 —— WebView2 解不了这条视频轨，
+  //    常见于手机拍的 H.265/HEVC 视频（Windows 没装「HEVC 视频扩展」时只剩声音、画面全黑，
+  //    且 <video> 退回默认 150px 高，看着像被压扁）
+  //  - "error"：文件找不到或容器格式完全不支持
+  const [playIssue, setPlayIssue] = useState<"no-picture" | "error" | null>(null);
+  // HEVC（Windows 播不了画面）→ 转 H.264：刚插入的自动转，笔记里原有的给「转换」按钮
+  const [needsTranscode, setNeedsTranscode] = useState(false);
+  const [transcoding, setTranscoding] = useState<TranscodeProgress | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   /** 自动编号：本节点在 doc 中是第几个 video（从 1 开始） */
   const autoIndex = useMemo(() => {
@@ -44,6 +73,54 @@ export function VideoNodeView({ node, updateAttributes, editor, getPos }: NodeVi
 
   const displayLabel = label || `视频 ${autoIndex}`;
   const isEditable = useEditorEditable(editor);
+
+  /** 把当前视频转成 H.264，成功后把节点 src 指向新文件（原文件留给孤儿清理，撤销回去仍能播） */
+  async function startTranscode(rel: string) {
+    setTranscoding({ rel, stage: "transcode", percent: 0 });
+    const unlisten = await listen<TranscodeProgress>("video-transcode-progress", (e) => {
+      if (e.payload.rel === rel && mountedRef.current) setTranscoding(e.payload);
+    });
+    try {
+      let task = inflightTranscodes.get(rel);
+      if (!task) {
+        task = videoApi.transcode(rel);
+        inflightTranscodes.set(rel, task);
+      }
+      const newRel = await task;
+      if (!mountedRef.current) return; // 已切走：不动已卸载节点，下次打开仍会显示转换按钮
+      updateAttributes({ src: toKbAsset(newRel) });
+      setNeedsTranscode(false);
+      message.success("视频已转换为兼容格式");
+    } catch (e) {
+      message.error(`视频转换失败：${e}`);
+    } finally {
+      inflightTranscodes.delete(rel);
+      unlisten();
+      if (mountedRef.current) setTranscoding(null);
+    }
+  }
+
+  // 换 src 时探测编码（只读文件头，毫秒级）：本平台播不了就提示；刚插入的直接自动转换
+  useEffect(() => {
+    const rel = parseKbAsset(src);
+    setNeedsTranscode(false);
+    if (!rel) return;
+    let cancelled = false;
+    videoApi
+      .probe(rel)
+      .then((r) => {
+        if (cancelled || !r.needsTranscode) return;
+        setNeedsTranscode(true);
+        if (isEditable && takeFreshVideo(rel)) void startTranscode(rel);
+      })
+      .catch(() => {
+        /* 探测失败（文件缺失等）交给 <video> 的 onError 提示 */
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- startTranscode 每次渲染新建，只在 src 变化时探测
+  }, [src, isEditable]);
 
   function handleSaveLabel() {
     const trimmed = labelInput.trim();
@@ -220,7 +297,49 @@ export function VideoNodeView({ node, updateAttributes, editor, getPos }: NodeVi
         controls
         preload="metadata"
         className="tiptap-video"
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget;
+          setPlayIssue(v.videoWidth === 0 && v.videoHeight === 0 ? "no-picture" : null);
+        }}
+        onError={() => setPlayIssue("error")}
       />
+      {transcoding ? (
+        <div className="tiptap-video-issue" contentEditable={false}>
+          {transcoding.stage === "download"
+            ? `首次使用，正在下载视频转换组件… ${transcoding.percent}%`
+            : `正在把视频转换为兼容格式（H.264）… ${transcoding.percent}%`}
+        </div>
+      ) : needsTranscode && playIssue === "no-picture" ? (
+        // 只在「确实没画面」时提示：装了 HEVC 扩展、能正常播的机器不打扰
+        <div
+          className="tiptap-video-issue tiptap-video-issue-action"
+          contentEditable={false}
+          onMouseDown={stopMouseDown}
+        >
+          <span>
+            这个视频是 H.265/HEVC 格式（多为手机拍摄），当前系统只能播放声音。
+            {isEditable ? "转换后即可正常显示画面。" : "切到「编辑」模式可一键转换。"}
+          </span>
+          {isEditable && (
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => {
+                const rel = parseKbAsset(src);
+                if (rel) void startTranscode(rel);
+              }}
+            >
+              转换为兼容格式
+            </Button>
+          )}
+        </div>
+      ) : playIssue && (
+        <div className="tiptap-video-issue" contentEditable={false}>
+          {playIssue === "no-picture"
+            ? "只有声音没有画面：这个视频的画面编码（多为手机拍摄的 H.265/HEVC）当前系统解不了。可在微软商店安装「HEVC 视频扩展」后重开，或把视频转成 H.264 格式的 MP4 再插入。"
+            : "视频无法播放：文件可能已被移动/删除，或格式不受支持（建议使用 H.264 编码的 MP4）。"}
+        </div>
+      )}
     </NodeViewWrapper>
   );
 }

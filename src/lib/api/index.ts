@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { markFreshVideo } from "@/lib/freshVideos";
 import {
   enable as autostartEnable,
   disable as autostartDisable,
@@ -1302,12 +1303,25 @@ export const imageApi = {
  * v1 不支持加密笔记的视频；后端遇到加密笔记会拒绝。
  */
 export const videoApi = {
-  /** 保存视频字节（Uint8Array 直传，用于粘贴/拖入）；返回相对路径 */
-  save: (noteId: number, fileName: string, data: Uint8Array) =>
-    invoke<string>("save_video", { noteId, fileName, data }),
-  /** 从本地文件路径保存（工具栏文件选择器 / 大文件回退路径，零拷贝）；返回相对路径 */
-  saveFromPath: (noteId: number, sourcePath: string) =>
-    invoke<string>("save_video_from_path", { noteId, sourcePath }),
+  /** 保存视频字节（Uint8Array 直传，用于粘贴/拖入）；返回相对路径。
+   *  保存后登记为「刚插入」：若是 HEVC，VideoNodeView 会自动转成 H.264 */
+  save: async (noteId: number, fileName: string, data: Uint8Array) => {
+    const rel = await invoke<string>("save_video", { noteId, fileName, data });
+    markFreshVideo(rel);
+    return rel;
+  },
+  /** 从本地文件路径保存（工具栏文件选择器 / 大文件回退路径，零拷贝）；返回相对路径。同上会登记「刚插入」 */
+  saveFromPath: async (noteId: number, sourcePath: string) => {
+    const rel = await invoke<string>("save_video_from_path", { noteId, sourcePath });
+    markFreshVideo(rel);
+    return rel;
+  },
+  /** 探测视频编码（只读文件头，毫秒级）；needsTranscode = 本平台播不了、应转 H.264（Windows + HEVC） */
+  probe: (rel: string) =>
+    invoke<{ codec: string | null; needsTranscode: boolean }>("probe_video", { rel }),
+  /** 把 HEVC 视频转成 H.264，返回新文件相对路径；进度见 `video-transcode-progress` 事件。
+   *  首次使用会先下载转换组件（ffmpeg） */
+  transcode: (rel: string) => invoke<string>("transcode_video", { rel }),
   /** 删除笔记的所有视频 */
   deleteNoteVideos: (noteId: number) =>
     invoke<void>("delete_note_videos", { noteId }),

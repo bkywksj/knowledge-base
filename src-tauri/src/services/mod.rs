@@ -124,6 +124,10 @@ pub mod updater_download;
 pub mod url_safety;
 pub mod vault;
 pub mod video;
+// 视频编码探测（读 MP4 box，判断是否 HEVC）
+pub mod video_probe;
+// HEVC → H.264 转码（Windows：按需下载 ffmpeg）
+pub mod video_transcode;
 pub mod web_clip;
 pub mod webdav;
 pub mod whiteboard;

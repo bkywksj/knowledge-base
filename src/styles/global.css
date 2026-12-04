@@ -2145,6 +2145,24 @@ body,
   max-height: 480px;
   background: #000;
 }
+/* 视频解不出画面 / 无法播放时的提示条（VideoNodeView 的 playIssue） */
+.tiptap-video-issue {
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ant-color-warning-text, #ad6800);
+  background: color-mix(in srgb, var(--ant-color-warning, #faad14) 10%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--ant-color-warning, #faad14) 30%, transparent);
+  user-select: none;
+}
+/* HEVC 提示 + 「转换为兼容格式」按钮同一行，窄屏自动换行 */
+.tiptap-video-issue-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
 /* ─── 嵌入网络视频（B站 / YouTube / 腾讯 / 优酷） ─────────────────── */
 .tiptap-embed-video-block {
