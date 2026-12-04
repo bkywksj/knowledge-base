@@ -89,12 +89,19 @@ impl ShortcutService {
     }
 
     /// 启动时注册所有有效热键（仅默认实例调用一次）。
-    /// 每条独立注册：单条失败仅 log warn，不影响其他热键
+    /// 每条独立注册：单条失败仅 log warn，不影响其他热键。
+    ///
+    /// ⚠️ 启动那一刻热键常被「还没退干净的旧进程」占着（自动更新后安装器拉起新版、
+    /// 退出后立刻重开等），Windows RegisterHotKey 报 HotKey already registered；
+    /// 旧进程随后退出、热键空出来，但以前没人再注册 → 设置页显示已启用、按了却没反应，
+    /// 用户改键再改回才恢复。所以有失败就在后台按退避间隔补注册。
     pub fn register_all(app: &AppHandle, db: &Database) {
+        let mut failed = 0usize;
         for (id, _) in DEFAULT_BINDINGS {
             match Self::effective_accel(db, id) {
                 Ok(Some(accel)) => {
                     if let Err(e) = bind(app, id, &accel) {
+                        failed += 1;
                         log::warn!("[shortcut] 注册 {} ({}) 失败: {}", id, accel, e);
                     } else {
                         log::info!("[shortcut] 已注册 {} = {}", id, accel);
@@ -104,6 +111,34 @@ impl ShortcutService {
                 Err(e) => log::warn!("[shortcut] 读取 {} 配置失败: {}", id, e),
             }
         }
+        if failed > 0 {
+            spawn_retry(app.clone());
+        }
+    }
+
+    /// 把「应该生效、但当前没注册上」的热键补注册一遍，返回仍然失败的条数。
+    /// 已注册的不动；用户禁用的跳过。启动重试和打开设置页时都会调。
+    pub fn ensure_registered(app: &AppHandle, db: &Database) -> usize {
+        let mut failed = 0usize;
+        for (id, _) in DEFAULT_BINDINGS {
+            let accel = match Self::effective_accel(db, id) {
+                Ok(Some(a)) => a,
+                _ => continue,
+            };
+            let current = cache().lock().ok().and_then(|g| g.get(*id).cloned());
+            if current.as_deref() == Some(accel.as_str()) {
+                continue;
+            }
+            unbind_if_any(app, id);
+            match bind(app, id, &accel) {
+                Ok(()) => log::info!("[shortcut] 补注册成功 {} = {}", id, accel),
+                Err(e) => {
+                    failed += 1;
+                    log::debug!("[shortcut] 补注册 {} ({}) 仍失败: {}", id, accel, e);
+                }
+            }
+        }
+        failed
     }
 
     /// 改键：DB 写入 + 解绑旧 accel + 绑新 accel
@@ -148,6 +183,22 @@ impl ShortcutService {
 }
 
 // ─── helpers ────────────────────────────────────
+
+/// 启动注册有失败时的后台补注册：约 2 分钟内退避重试，全部成功即停
+fn spawn_retry(app: AppHandle) {
+    std::thread::spawn(move || {
+        for secs in [1u64, 2, 3, 5, 10, 20, 30, 60] {
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            let state = app.state::<AppState>();
+            let left = ShortcutService::ensure_registered(&app, &state.db);
+            if left == 0 {
+                log::info!("[shortcut] 启动时被占用的热键已全部补注册");
+                return;
+            }
+        }
+        log::warn!("[shortcut] 补注册重试结束，仍有热键被其它程序占用（设置页改键可换一个）");
+    });
+}
 
 fn config_key(id: &str) -> String {
     format!("shortcut.{}", id)

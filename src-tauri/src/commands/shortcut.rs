@@ -2,11 +2,17 @@ use crate::models::ShortcutBinding;
 use crate::services::shortcut::ShortcutService;
 use crate::state::AppState;
 
-/// 列出所有全局快捷键的当前绑定（默认值 vs 用户自定义）
+/// 列出所有全局快捷键的当前绑定（默认值 vs 用户自定义）。
+/// 顺带把启动时没注册上的热键补注册一次：打开设置页看一眼就能自愈
 #[tauri::command]
 pub fn list_shortcut_bindings(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<ShortcutBinding>, String> {
+    #[cfg(desktop)]
+    ShortcutService::ensure_registered(&app, &state.db);
+    #[cfg(not(desktop))]
+    let _ = &app;
     ShortcutService::list_bindings(&state.db).map_err(|e| e.to_string())
 }
 
