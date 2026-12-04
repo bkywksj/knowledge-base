@@ -182,6 +182,9 @@ pub struct Folder {
     pub note_count: usize,
     /// 自定义图标颜色（十六进制 `#1677ff`）；None = 默认主题色
     pub color: Option<String>,
+    /// v74 加密文件夹：里面（含子文件夹）的笔记一律加密。只看自身标记，祖先是否加密前端自己顺着树算
+    #[serde(default)]
+    pub is_encrypted: bool,
 }
 
 /// 一个「空文件夹」——子树内（含自身）没有任何未回收笔记。
@@ -2458,6 +2461,9 @@ pub struct FolderManifestEntry {
     pub color: Option<String>,
     #[serde(default)]
     pub tombstone: bool,
+    /// v74 加密文件夹标记。false 不写进 manifest：老版本的条目与哈希保持不变，升级后不会全量重推
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_encrypted: bool,
 }
 
 /// v72：闪卡跨端同步条目（正反面 + FSRS 调度状态）。

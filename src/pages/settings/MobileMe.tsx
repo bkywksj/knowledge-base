@@ -466,7 +466,7 @@ export function MobileMe() {
           <MRow icon={<LockKeyhole size={20} style={iconStyle} />} chevron onClick={() => navigate("/hidden")}>
             隐藏笔记 PIN
           </MRow>
-          <DesktopOnlyRow icon={<KeyRound size={20} style={iconStyle} />} label="笔记加密 Vault" info="笔记加密在桌面端设置；手机端可只读已加密笔记" />
+          <DesktopOnlyRow icon={<KeyRound size={20} style={iconStyle} />} label="笔记加密 Vault" info="主密码在桌面端设置（同步后手机通用）；手机端可解锁查看、编辑和加密笔记" />
         </MGroup>
 
         <div className="m-t-cap mt-4 mb-1.5 px-1">数据</div>

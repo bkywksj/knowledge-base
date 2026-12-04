@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/react";
 import { CellSelection } from "@tiptap/pm/tables";
@@ -7,6 +7,10 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { Button, Tooltip, message, theme as antdTheme } from "antd";
 import { toPng } from "html-to-image";
 import {
+  AlignCenter,
+  AlignCenterHorizontal,
+  AlignLeft,
+  AlignRight,
   BoxSelect,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +19,7 @@ import {
   Columns3,
   Copy,
   ImageDown,
+  Maximize2,
   PanelLeft,
   PanelTop,
   RectangleHorizontal,
@@ -23,9 +28,23 @@ import {
   Combine,
   Split,
   Trash2,
+  UnfoldVertical,
 } from "lucide-react";
 import { computeBubbleMenuLayout } from "@/lib/bubbleMenuPosition";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import {
+  EDITOR_TABLE_DENSITY_LABELS,
+  useAppStore,
+  type EditorTableDensity,
+} from "@/store";
 import { useEditorEditable } from "./useEditorEditable";
+import { currentColumnAlign, setColumnAlign } from "./tableAlign";
+import { TableZoomViewer } from "./TableZoomViewer";
+
+const DENSITY_ORDER: EditorTableDensity[] = ["compact", "normal", "loose"];
+
+/** 手机编辑页里的停靠位（MobileNoteEditor 渲染）；没有就退回浮在表格上方 */
+const DOCK_ID = "kb-table-dock";
 
 interface Props {
   editor: Editor | null;
@@ -49,6 +68,13 @@ export function TableBubbleMenu({ editor }: Props) {
   const [pos, setPos] = useState({ top: 0, left: 0 });
   // 阅读模式只保留选中 / 复制 / 导出图片这类不改文档的按钮
   const editable = useEditorEditable(editor);
+  const isMobile = useIsMobile();
+  const vCenter = useAppStore((s) => s.editorTableVCenter);
+  const setVCenter = useAppStore((s) => s.setEditorTableVCenter);
+  const density = useAppStore((s) => s.editorTableDensity);
+  const setDensity = useAppStore((s) => s.setEditorTableDensity);
+  const [zoomTable, setZoomTable] = useState<HTMLElement | null>(null);
+  const [dockEl, setDockEl] = useState<HTMLElement | null>(null);
 
   const update = useCallback(() => {
     if (!editor || editor.isDestroyed) {
@@ -74,6 +100,13 @@ export function TableBubbleMenu({ editor }: Props) {
       setVisible(false);
       return;
     }
+    // 手机：停靠到底部格式条上方，不再按表格位置浮动（浮动时表格一上滑就被顶进状态栏）
+    const dock = isMobile ? document.getElementById(DOCK_ID) : null;
+    setDockEl(dock);
+    if (dock) {
+      setVisible(true);
+      return;
+    }
     // 滚动容器是 .editor-body（overflow-y:auto），不是 window —— 菜单要相对它
     // 做钳制，否则长表格滚过一屏后菜单会跑到视口外（原 BUG）。
     // 找不到就退回 documentElement，等价于"整页滚动"，行为不会更差。
@@ -96,7 +129,7 @@ export function TableBubbleMenu({ editor }: Props) {
     }
     setPos({ top: layout.top, left: layout.left });
     setVisible(true);
-  }, [editor]);
+  }, [editor, isMobile]);
 
   useEffect(() => {
     if (!editor) return;
@@ -109,8 +142,21 @@ export function TableBubbleMenu({ editor }: Props) {
     };
   }, [editor, update]);
 
+  // 停靠条出现会把正文列压矮 44px：光标若在底部会被盖住，出现后滚一次
+  const dockedShown = visible && !!dockEl;
+  const prevDocked = useRef(false);
   useEffect(() => {
-    if (!visible) return;
+    const was = prevDocked.current;
+    prevDocked.current = dockedShown;
+    if (!dockedShown || was || !editor || editor.isDestroyed || !editor.isFocused) return;
+    const id = requestAnimationFrame(() => {
+      if (!editor.isDestroyed && editor.isFocused) editor.commands.scrollIntoView();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [dockedShown, editor]);
+
+  useEffect(() => {
+    if (!visible || dockEl) return;
     const handler = () => update();
     // capture 阶段抓内层滚动容器（笔记内容区往往有自己的 overflow:auto）
     window.addEventListener("scroll", handler, true);
@@ -119,9 +165,13 @@ export function TableBubbleMenu({ editor }: Props) {
       window.removeEventListener("scroll", handler, true);
       window.removeEventListener("resize", handler);
     };
-  }, [visible, update]);
+  }, [visible, dockEl, update]);
 
-  if (!visible || !editor) return null;
+  const zoomViewer = zoomTable ? (
+    <TableZoomViewer table={zoomTable} onClose={() => setZoomTable(null)} />
+  ) : null;
+
+  if (!visible || !editor) return zoomViewer;
 
   const handleMouseDown = (e: React.MouseEvent) => {
     // 防止点击按钮时 ProseMirror 失焦丢选区
@@ -279,14 +329,16 @@ export function TableBubbleMenu({ editor }: Props) {
     onClick,
     danger,
     disabled,
+    active,
   }: {
     icon: React.ReactNode;
     title: string;
     onClick: () => void;
     danger?: boolean;
     disabled?: boolean;
-  }) => (
-    <Tooltip title={title} mouseEnterDelay={0.4}>
+    active?: boolean;
+  }) => {
+    const btn = (
       <Button
         type="text"
         size="small"
@@ -294,10 +346,25 @@ export function TableBubbleMenu({ editor }: Props) {
         danger={danger}
         disabled={disabled}
         onClick={onClick}
-        style={{ minWidth: 28, height: 28, padding: 0 }}
+        aria-label={title}
+        aria-pressed={active}
+        style={{
+          minWidth: 28,
+          height: 28,
+          padding: 0,
+          ...(active
+            ? { background: token.colorPrimaryBg, color: token.colorPrimary }
+            : null),
+        }}
       />
-    </Tooltip>
-  );
+    );
+    // 手机没有悬停，Tooltip 会在点按后残留浮层
+    return dockEl ? btn : (
+      <Tooltip title={title} mouseEnterDelay={0.4}>
+        {btn}
+      </Tooltip>
+    );
+  };
 
   const VDivider = () => (
     <div
@@ -310,11 +377,14 @@ export function TableBubbleMenu({ editor }: Props) {
   );
 
   const can = editor.can();
+  const colAlign = editable ? currentColumnAlign(editor) : "left";
+  const nextDensity =
+    DENSITY_ORDER[(DENSITY_ORDER.indexOf(density) + 1) % DENSITY_ORDER.length];
 
-  return createPortal(
-    <div
-      onMouseDown={handleMouseDown}
-      style={{
+  const docked = !!dockEl;
+  const containerStyle: React.CSSProperties = docked
+    ? {}
+    : {
         // fixed 而非 absolute：pos 现在是**视口坐标**（getBoundingClientRect 口径）。
         // 之前是 absolute + `window.scrollY + rect.top`，而 window 从不滚动
         // （滚的是 .editor-body），那个加法恒等于 +0，纯属误导。
@@ -332,33 +402,86 @@ export function TableBubbleMenu({ editor }: Props) {
         display: "flex",
         alignItems: "center",
         gap: 0,
-      }}
+      };
+  const iconSize = docked ? 18 : 14;
+
+  const bar = (
+    <div
+      onMouseDown={handleMouseDown}
+      // 手机：点按钮不让编辑器失焦（否则键盘收起、整条跟着消失）
+      onPointerDown={docked ? (e) => e.preventDefault() : undefined}
+      className={docked ? "kb-table-dock-bar" : undefined}
+      style={containerStyle}
     >
       <Btn
-        icon={<BoxSelect size={14} />}
+        icon={<Maximize2 size={iconSize} />}
+        title="全屏查看（可缩放）"
+        onClick={() => setZoomTable(findTableEl())}
+      />
+      <Btn
+        icon={<AlignCenterHorizontal size={iconSize} />}
+        title={vCenter ? "内容垂直居中：开（所有表格）" : "内容垂直居中：关（所有表格）"}
+        active={vCenter}
+        onClick={() => setVCenter(!vCenter)}
+      />
+      <Btn
+        icon={<UnfoldVertical size={iconSize} />}
+        title={`行距：${EDITOR_TABLE_DENSITY_LABELS[density]}（点击切到${EDITOR_TABLE_DENSITY_LABELS[nextDensity]}，所有表格）`}
+        active={density !== "normal"}
+        onClick={() => {
+          setDensity(nextDensity);
+          message.info({ content: `表格行距：${EDITOR_TABLE_DENSITY_LABELS[nextDensity]}`, key: "kb-table-density", duration: 1.2 });
+        }}
+      />
+      {editable && (
+        <>
+          <VDivider />
+          <Btn
+            icon={<AlignLeft size={iconSize} />}
+            title="本列左对齐"
+            active={colAlign === "left"}
+            onClick={() => setColumnAlign(editor, "left")}
+          />
+          <Btn
+            icon={<AlignCenter size={iconSize} />}
+            title="本列居中"
+            active={colAlign === "center"}
+            onClick={() => setColumnAlign(editor, "center")}
+          />
+          <Btn
+            icon={<AlignRight size={iconSize} />}
+            title="本列右对齐"
+            active={colAlign === "right"}
+            onClick={() => setColumnAlign(editor, "right")}
+          />
+        </>
+      )}
+      <VDivider />
+      <Btn
+        icon={<BoxSelect size={iconSize} />}
         title="选中整张表格"
         onClick={selectWholeTable}
       />
       <Btn
-        icon={<RectangleHorizontal size={14} />}
+        icon={<RectangleHorizontal size={iconSize} />}
         title="选中整行"
         onClick={() => selectRowOrColumn("row")}
       />
       <Btn
-        icon={<RectangleVertical size={14} />}
+        icon={<RectangleVertical size={iconSize} />}
         title="选中整列"
         onClick={() => selectRowOrColumn("column")}
       />
       <VDivider />
       <Btn
-        icon={<Copy size={14} />}
+        icon={<Copy size={iconSize} />}
         title="复制整张表格（HTML + Markdown）"
         onClick={() => {
           void copyWholeTable();
         }}
       />
       <Btn
-        icon={<ImageDown size={14} />}
+        icon={<ImageDown size={iconSize} />}
         title="导出表格为 PNG 图片"
         onClick={() => {
           void exportTableAsImage();
@@ -369,19 +492,19 @@ export function TableBubbleMenu({ editor }: Props) {
         <>
           <VDivider />
           <Btn
-            icon={<ChevronLeft size={14} />}
+            icon={<ChevronLeft size={iconSize} />}
             title="在左侧加列"
             disabled={!can.addColumnBefore()}
             onClick={() => editor.chain().focus().addColumnBefore().run()}
           />
           <Btn
-            icon={<ChevronRight size={14} />}
+            icon={<ChevronRight size={iconSize} />}
             title="在右侧加列"
             disabled={!can.addColumnAfter()}
             onClick={() => editor.chain().focus().addColumnAfter().run()}
           />
           <Btn
-            icon={<Columns3 size={14} />}
+            icon={<Columns3 size={iconSize} />}
             title="删除当前列"
             danger
             disabled={!can.deleteColumn()}
@@ -389,19 +512,19 @@ export function TableBubbleMenu({ editor }: Props) {
           />
           <VDivider />
           <Btn
-            icon={<ChevronUp size={14} />}
+            icon={<ChevronUp size={iconSize} />}
             title="在上方加行"
             disabled={!can.addRowBefore()}
             onClick={() => editor.chain().focus().addRowBefore().run()}
           />
           <Btn
-            icon={<ChevronDown size={14} />}
+            icon={<ChevronDown size={iconSize} />}
             title="在下方加行"
             disabled={!can.addRowAfter()}
             onClick={() => editor.chain().focus().addRowAfter().run()}
           />
           <Btn
-            icon={<Rows3 size={14} />}
+            icon={<Rows3 size={iconSize} />}
             title="删除当前行"
             danger
             disabled={!can.deleteRow()}
@@ -409,33 +532,33 @@ export function TableBubbleMenu({ editor }: Props) {
           />
           <VDivider />
           <Btn
-            icon={<PanelTop size={14} />}
+            icon={<PanelTop size={iconSize} />}
             title="设置/取消标题行"
             disabled={!can.toggleHeaderRow()}
             onClick={() => editor.chain().focus().toggleHeaderRow().run()}
           />
           <Btn
-            icon={<PanelLeft size={14} />}
+            icon={<PanelLeft size={iconSize} />}
             title="设置/取消标题列"
             disabled={!can.toggleHeaderColumn()}
             onClick={() => editor.chain().focus().toggleHeaderColumn().run()}
           />
           <VDivider />
           <Btn
-            icon={<Combine size={14} />}
+            icon={<Combine size={iconSize} />}
             title="合并单元格"
             disabled={!can.mergeCells()}
             onClick={() => editor.chain().focus().mergeCells().run()}
           />
           <Btn
-            icon={<Split size={14} />}
+            icon={<Split size={iconSize} />}
             title="拆分单元格"
             disabled={!can.splitCell()}
             onClick={() => editor.chain().focus().splitCell().run()}
           />
           <VDivider />
           <Btn
-            icon={<Trash2 size={14} />}
+            icon={<Trash2 size={iconSize} />}
             title="删除整张表"
             danger
             disabled={!can.deleteTable()}
@@ -443,7 +566,13 @@ export function TableBubbleMenu({ editor }: Props) {
           />
         </>
       )}
-    </div>,
-    document.body,
+    </div>
+  );
+
+  return (
+    <>
+      {createPortal(bar, dockEl ?? document.body)}
+      {zoomViewer}
+    </>
   );
 }

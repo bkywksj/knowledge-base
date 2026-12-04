@@ -346,6 +346,44 @@ pub fn compute_local_manifest(
         });
     }
 
+    // v74：回收站里永久删除的笔记 → 用删除记录补一条 tombstone。
+    // notes 行已经没了，不补的话这篇在本机 manifest 里凭空消失：远端 / 别的设备上的活条目
+    // 会被当成「远端独有」原样拉回来（用户反馈：两端都永久删了，一同步又都回来了）。
+    {
+        let live: std::collections::HashSet<String> =
+            entries.iter().map(|e| e.stable_id.clone()).collect();
+        let purged = db
+            .list_sync_tombstones(crate::database::sync_content::TOMBSTONE_KIND_NOTE, &tombstone_cutoff)
+            .unwrap_or_else(|e| {
+                log::warn!("[sync_v1] 读取永久删除记录失败（本轮不带这些删除）: {}", e);
+                Vec::new()
+            });
+        for (stable_uuid, deleted_at) in purged {
+            if live.contains(&stable_uuid) {
+                continue; // 同一 uuid 后来又从远端拉回来过，以现存行为准
+            }
+            entries.push(ManifestEntry {
+                remote_path: remote_path_for(&stable_uuid),
+                stable_id: stable_uuid,
+                title: String::new(),
+                content_hash: content_hash("", ""),
+                updated_at: deleted_at,
+                tombstone: true,
+                folder_path: String::new(),
+                encrypted: false,
+                is_daily: false,
+                daily_date: None,
+                is_hidden: false,
+                is_scratch: false,
+                tags: None,
+                note_type: None,
+                folder_moved_at: None,
+                folder_uuid: None,
+                created_at: None,
+            });
+        }
+    }
+
     // 稳定排序（按 stable_id），方便 manifest 文本 diff 友好
     entries.sort_by(|a, b| a.stable_id.cmp(&b.stable_id));
 
@@ -1737,6 +1775,48 @@ mod tests {
         assert_eq!(id1, id2, "同 UUID 必须更新原行不新建");
         let st2 = db.get_note_crypto_state_by_uuid(uuid).unwrap().unwrap();
         assert_eq!(st2.1.as_deref(), Some(blob2.as_slice()));
+    }
+
+    /// v74：回收站里永久删除 → manifest 仍带 tombstone；远端还是活条目时要推删除，而不是拉回来
+    #[test]
+    fn purged_note_stays_as_tombstone_and_is_not_pulled_back() {
+        use crate::models::NoteInput;
+        let db = Database::init(":memory:").unwrap();
+        let n = db
+            .create_note(&NoteInput { title: "要删的".into(), content: "x".into(), folder_id: None })
+            .unwrap();
+        let uuid: String = db
+            .conn_lock()
+            .unwrap()
+            .query_row("SELECT stable_uuid FROM notes WHERE id = ?1", [n.id], |r| r.get(0))
+            .unwrap();
+        db.soft_delete_note(n.id).unwrap();
+        assert!(db.permanent_delete_note(n.id).unwrap());
+
+        let local = compute_local_manifest(&db, "t", "h").unwrap();
+        let e = local
+            .entries
+            .iter()
+            .find(|e| e.stable_id == uuid)
+            .expect("永久删除后 manifest 里仍应有这篇的 tombstone");
+        assert!(e.tombstone);
+
+        // 远端（别的设备推上去的旧版本）还是活的 → 本机应推删除，不能当「远端独有」拉回来
+        let remote = manifest(vec![entry(&uuid, "要删的", "h1", "2020-01-01 00:00:00", false)]);
+        let d = diff_manifests(&local, &remote);
+        assert!(d.to_pull.iter().all(|x| x.stable_id != uuid), "不应拉回");
+        assert!(d.to_push.iter().any(|x| x.stable_id == uuid && x.tombstone), "应推 tombstone");
+        // 合并后的远端 manifest 也是 tombstone
+        let merged = merge_manifests(&local, &remote);
+        assert!(merged.entries.iter().find(|x| x.stable_id == uuid).unwrap().tombstone);
+
+        // 活笔记的硬删（导入去重等，不经回收站）不留删除记录，不会被当成用户删除传播
+        let m = db
+            .create_note(&NoteInput { title: "活的".into(), content: "y".into(), folder_id: None })
+            .unwrap();
+        db.conn_lock().unwrap().execute("DELETE FROM notes WHERE id = ?1", [m.id]).unwrap();
+        let local2 = compute_local_manifest(&db, "t", "h").unwrap();
+        assert_eq!(local2.entries.iter().filter(|e| e.tombstone).count(), 1);
     }
 
     /// T-S014：vault meta 序列化和反序列化（旧客户端无该字段时反序列化为 None）

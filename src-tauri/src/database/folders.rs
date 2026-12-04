@@ -48,6 +48,7 @@ struct FolderRow {
     sort_order: i32,
     note_count: usize,
     color: Option<String>,
+    is_encrypted: bool,
 }
 
 impl Database {
@@ -75,7 +76,97 @@ impl Database {
             children: vec![],
             note_count: 0,
             color: None,
+            is_encrypted: false,
         })
+    }
+
+    // ─── v74 加密文件夹 ────────────────────────────
+
+    /// 设置 / 清除文件夹的加密标记。顺手戳 updated_at：触发器只盯 name / parent / sort / color，
+    /// 不戳的话这次改动在同步里输给对端的旧条目，标记会被覆盖回去
+    pub fn set_folder_encrypted(&self, id: i64, encrypted: bool) -> Result<(), AppError> {
+        let conn = self.conn_lock()?;
+        let affected = conn.execute(
+            "UPDATE folders SET is_encrypted = ?1, updated_at = datetime('now', 'localtime') WHERE id = ?2",
+            params![encrypted as i32, id],
+        )?;
+        if affected == 0 {
+            return Err(AppError::NotFound(format!("文件夹 {} 不存在", id)));
+        }
+        Ok(())
+    }
+
+    /// 文件夹子树（含自身）里未回收的笔记 id。`encrypted` 按加密状态筛；白板等非文本笔记不在内
+    ///（白板 content 是画布 JSON，加密后画布编辑器读不了）
+    pub fn list_folder_subtree_note_ids(
+        &self,
+        folder_id: i64,
+        encrypted: bool,
+    ) -> Result<Vec<i64>, AppError> {
+        let conn = self.conn_lock()?;
+        let folder_ids = bfs_descendant_ids(&conn, folder_id)?;
+        let placeholders = (1..=folder_ids.len()).map(|i| format!("?{}", i)).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT id FROM notes
+             WHERE folder_id IN ({}) AND is_deleted = 0 AND is_encrypted = {}
+               AND COALESCE(note_type, 'markdown') NOT IN ('whiteboard')",
+            placeholders,
+            encrypted as i32
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let ids = stmt
+            .query_map(params_from_iter(folder_ids.iter()), |r| r.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    /// 这个文件夹或它的任一祖先是否标了加密（加密文件夹的子文件夹也算加密区）
+    pub fn is_folder_in_encrypted_tree(&self, folder_id: i64) -> Result<bool, AppError> {
+        let conn = self.conn_lock()?;
+        let mut cur = Some(folder_id);
+        let mut guard = 0;
+        while let Some(id) = cur {
+            let row: Option<(i32, Option<i64>)> = conn
+                .query_row(
+                    "SELECT is_encrypted, parent_id FROM folders WHERE id = ?1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            match row {
+                Some((enc, parent)) => {
+                    if enc != 0 {
+                        return Ok(true);
+                    }
+                    cur = parent;
+                }
+                None => return Ok(false),
+            }
+            guard += 1;
+            if guard > 256 {
+                break; // 防脏数据成环
+            }
+        }
+        Ok(false)
+    }
+
+    /// 所有加密文件夹子树里还是明文的笔记（保险库锁着时新建 / 同步来的 / MCP 写入的），解锁后补加密用
+    pub fn list_plain_notes_in_encrypted_folders(&self) -> Result<Vec<i64>, AppError> {
+        let roots: Vec<i64> = {
+            let conn = self.conn_lock()?;
+            let mut stmt = conn.prepare("SELECT id FROM folders WHERE is_encrypted = 1")?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut out = Vec::new();
+        for root in roots {
+            for id in self.list_folder_subtree_note_ids(root, false)? {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// 设置文件夹颜色
@@ -561,7 +652,7 @@ impl Database {
                     (SELECT COUNT(*) FROM notes
                      WHERE folder_id = f.id AND is_deleted = 0 AND is_daily = 0
                        AND is_hidden = 0 AND is_scratch = 0) as note_count,
-                    f.color
+                    f.color, f.is_encrypted
              FROM folders f ORDER BY f.sort_order, f.name",
         )?;
 
@@ -574,6 +665,7 @@ impl Database {
                     sort_order: row.get(3)?,
                     note_count: row.get(4)?,
                     color: row.get(5)?,
+                    is_encrypted: row.get::<_, i32>(6)? != 0,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -847,6 +939,7 @@ fn build_folder_tree(rows: &[FolderRow]) -> Vec<Folder> {
                 children: build_children(rows, Some(r.id)),
                 note_count: r.note_count,
                 color: r.color.clone(),
+                is_encrypted: r.is_encrypted,
             })
             .collect()
     }

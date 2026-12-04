@@ -31,6 +31,7 @@ import type {
   TrashAutoPurge,
   TrashNote,
   Folder,
+  FolderEncryptResult,
   EmptyFolderInfo,
   Tag,
   SearchResult,
@@ -626,6 +627,12 @@ export const vaultApi = {
   decryptNote: (id: number) => invoke<string>("decrypt_note", { id }),
   disableEncrypt: (id: number) =>
     invoke<void>("disable_note_encrypt", { id }),
+  /** 加密文件夹（含子文件夹）：之后新建 / 移进来的笔记也自动加密。需保险库已解锁 */
+  encryptFolder: (id: number) =>
+    invoke<FolderEncryptResult>("encrypt_folder", { id }),
+  /** 取消文件夹加密：里面的笔记还原成普通笔记。需保险库已解锁 */
+  decryptFolder: (id: number) =>
+    invoke<FolderEncryptResult>("decrypt_folder", { id }),
 };
 
 /** 文件夹 API */

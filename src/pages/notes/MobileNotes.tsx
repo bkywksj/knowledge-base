@@ -40,6 +40,8 @@ import { notePreviewText } from "@/lib/notePreview";
 import { folderSubtreeCount } from "@/lib/searchBrowse";
 import { FOLDER_SORT_OPTIONS, sortFolderLevel, type FolderSortMode } from "@/lib/folderSort";
 import { useLongPress } from "@/hooks/useLongPress";
+import { useFolderEncrypt } from "@/components/vault/useFolderEncrypt";
+import { isFolderEncrypted } from "@/components/vault/useVaultGate";
 import { ActionSheet, type ActionSheetItem } from "@/components/mobile/ActionSheet";
 import { FolderPickerSheet } from "@/components/mobile/FolderPickerSheet";
 import { SwipeRow } from "@/components/mobile/SwipeRow";
@@ -90,6 +92,7 @@ export function MobileNotes() {
   const tab = params.get("tab") === "tags" ? "tags" : "folders";
 
   const [folders, setFolders] = useState<Folder[]>([]);
+  const folderEnc = useFolderEncrypt();
   const [notes, setNotes] = useState<Note[]>([]);
   /** 每行的标签 + 入链数（按页批量取，见 loadNotes） */
   const [rowExtra, setRowExtra] = useState<Map<number, RowExtra>>(new Map());
@@ -385,10 +388,8 @@ export function MobileNotes() {
           key: "rename",
           label: "重命名",
           icon: <Pencil size={20} />,
-          onClick: () =>
-            sheetNote.is_encrypted
-              ? message.info("加密笔记请进入笔记后修改标题")
-              : setPrompt({ kind: "rename-note", note: sheetNote }),
+          // 加密笔记也能改：传回的正文是占位符，后端只改标题、密文不动
+          onClick: () => setPrompt({ kind: "rename-note", note: sheetNote }),
         },
         { key: "move", label: "移动到…", icon: <FolderInput size={20} />, onClick: () => setMoveTarget({ kind: "note", note: sheetNote }) },
         { key: "wiki", label: "复制 wiki 链接", icon: <Link size={20} />, onClick: () => copyText(`[[${sheetNote.title}]]`, "已复制 wiki 链接") },
@@ -405,6 +406,13 @@ export function MobileNotes() {
         { key: "rename", label: "重命名", icon: <Pencil size={20} />, onClick: () => setPrompt({ kind: "rename-folder", folder: sheetFolder }) },
         { key: "color", label: "图标颜色", icon: <Palette size={20} />, onClick: () => setColorFolder(sheetFolder) },
         { key: "move", label: "移动到…", icon: <FolderInput size={20} />, onClick: () => setMoveTarget({ kind: "folder", folder: sheetFolder }) },
+        {
+          key: "encrypt",
+          label: sheetFolder.is_encrypted ? "取消文件夹加密" : "加密文件夹",
+          icon: <Lock size={20} />,
+          extra: !sheetFolder.is_encrypted && isFolderEncrypted(folders, sheetFolder.parent_id) ? "上级已加密" : undefined,
+          onClick: () => void folderEnc.toggle(sheetFolder, isFolderEncrypted(folders, sheetFolder.parent_id)),
+        },
         ...((sheetFolder.children?.length ?? 0) >= 2
           ? [
               {
@@ -602,6 +610,7 @@ export function MobileNotes() {
 
       {/* ── 弹层 ── */}
       <ActionSheet open={!!sheetNote} title={sheetNote?.title || "未命名笔记"} items={noteItems} onClose={() => setSheetNote(null)} />
+      {folderEnc.modal}
 
       <ActionSheet
         open={!!sheetFolder}
@@ -724,6 +733,7 @@ function FolderRow({ folder, onOpen, onMenu }: { folder: Folder; onOpen: () => v
         <FolderIcon size={21} />
       </span>
       <span className="min-w-0 flex-1 truncate text-[15px]">{folder.name}</span>
+      {folder.is_encrypted && <Lock size={14} className="shrink-0" style={{ color: "var(--m-warn)" }} aria-label="加密文件夹" />}
       {/* 含子文件夹的总数，与 PC 侧栏一致；只数本层的话，笔记都在子文件夹里的文件夹会显示 0（用户反馈） */}
       <span className="m-t-meta m-num">{folderSubtreeCount(folder)}</span>
       <ChevronRight size={16} style={{ color: "var(--m-ink4)" }} />

@@ -50,7 +50,11 @@ import {
   ArrowDownToLine,
   ArrowDownAZ,
   FolderInput,
+  Lock,
+  Unlock,
 } from "lucide-react";
+import { useFolderEncrypt } from "@/components/vault/useFolderEncrypt";
+import { isFolderEncrypted } from "@/components/vault/useVaultGate";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { DataNode } from "antd/es/tree";
 import { NotesTagPills } from "./NotesTagPills";
@@ -200,7 +204,7 @@ function collectAllKeys(folders: Folder[]): string[] {
 type TreeNoteData = { isNote: true; note: Note };
 /** isChild：是否为子文件夹（非根级），用于 renderTitle 加视觉小点区分层级；
  *  count：本层 + 所有子文件夹的笔记数（原型 .row .ct，行尾小灰字） */
-type TreeFolderData = { isNote: false; isChild: boolean; color: string | null; count: number };
+type TreeFolderData = { isNote: false; isChild: boolean; color: string | null; count: number; encrypted?: boolean };
 
 /** 文件夹子树内的笔记总数：note_count 只算本层，原型的数字含子文件夹 */
 function folderSubtreeCount(f: Folder): number {
@@ -268,7 +272,7 @@ function foldersToTreeData(
       // 拖拽落在叶子上会被当成"同级排序"，无法 drop-into 折叠的空文件夹。
       isLeaf: false,
       children: children.length ? children : undefined,
-      data: { isNote: false, isChild: depth > 0, color: f.color ?? null, count: folderSubtreeCount(f) },
+      data: { isNote: false, isChild: depth > 0, color: f.color ?? null, count: folderSubtreeCount(f), encrypted: !!f.is_encrypted },
     };
   });
 }
@@ -511,6 +515,7 @@ export function NotesPanel() {
   const [folders, setFolders] = useState<Folder[]>(
     () => useAppStore.getState().prefetchedFolders ?? [],
   );
+  const folderEnc = useFolderEncrypt();
   // 仅当无预热缓存且尚未首次 loadFolders 时为 true → 显示 Skeleton 而不是"暂无文件夹"
   const [initialLoading, setInitialLoading] = useState(
     () => useAppStore.getState().prefetchedFolders === null,
@@ -1000,14 +1005,7 @@ export function NotesPanel() {
         setEditingName("");
         return;
       }
-      // 加密笔记的 content 是占位符，直接 update_note 会把真实加密内容覆盖掉。
-      // 引导用户在编辑器里改标题（那里能拿到解密后内容）。
-      if (note.is_encrypted) {
-        message.info("加密笔记请在编辑器内修改标题");
-        setEditingKey(null);
-        setEditingName("");
-        return;
-      }
+      // 加密笔记的 content 是占位符：原样传回去，后端识别出是占位符就只改标题、密文不动
       try {
         await noteApi.update(id, {
           title: name,
@@ -2237,6 +2235,20 @@ export function NotesPanel() {
           close();
         },
       },
+      // v74 加密文件夹：里面（含子文件夹）的笔记全部加密，新建 / 移入的自动加密
+      (() => {
+        const node = findFolderNode(folders, folderId);
+        const inherited = !node?.is_encrypted && isFolderEncrypted(folders, node?.parent_id);
+        return {
+          key: "encrypt-folder",
+          icon: node?.is_encrypted ? <Unlock size={14} /> : <Lock size={14} />,
+          label: node?.is_encrypted ? "取消文件夹加密…" : inherited ? "加密文件夹（上级已加密）" : "加密文件夹…",
+          onClick: () => {
+            close();
+            if (node) void folderEnc.toggle(node, inherited);
+          },
+        };
+      })(),
       { type: "divider" },
       {
         key: "rename",
@@ -2432,6 +2444,9 @@ export function NotesPanel() {
           onChange={(e) => setNewChildName(e.target.value)}
           onPressEnter={submitCreateChild}
           onKeyDown={(e) => {
+            // 输入框在 antd Tree 里：按键冒泡到 Tree 的键盘导航，空格会被当成「选中节点」并 preventDefault，
+            // 打不出空格（用户反馈）；方向键 / Home / End 同理会被吃掉
+            e.stopPropagation();
             if (e.key === "Escape") {
               cancelEditRef.current = true;
               setCreatingUnderKey(null);
@@ -2467,6 +2482,7 @@ export function NotesPanel() {
           onChange={(e) => setEditingName(e.target.value)}
           onPressEnter={submitRename}
           onKeyDown={(e) => {
+            e.stopPropagation(); // 同上：别让 Tree 的键盘导航吃掉空格 / 方向键
             if (e.key === "Escape") {
               cancelEditRef.current = true;
               setEditingKey(null);
@@ -2674,6 +2690,9 @@ export function NotesPanel() {
           <FolderIcon size={15} strokeWidth={1.8} style={{ flexShrink: 0, color: folderColor }} />
         )}
         <span className="truncate flex-1 min-w-0">{display}</span>
+        {folderData && folderData.isNote === false && folderData.encrypted && (
+          <Lock size={12} style={{ flexShrink: 0, color: "var(--ant-color-warning, #faad14)" }} aria-label="加密文件夹" />
+        )}
         <FolderCount node={node} />
       </span>
     );
@@ -3292,6 +3311,7 @@ export function NotesPanel() {
                 onChange={(e) => setNewRootName(e.target.value)}
                 onPressEnter={submitCreateRoot}
                 onKeyDown={(e) => {
+                  e.stopPropagation(); // 不让外层树容器的快捷键（F2 / Esc）响应输入框里的按键
                   if (e.key === "Escape") {
                     cancelEditRef.current = true;
                     setCreatingRoot(false);
@@ -3559,6 +3579,7 @@ export function NotesPanel() {
 
       {/* 右键"导出此文件夹…" */}
       <ExportFolderModal target={exportTarget} onClose={() => setExportTarget(null)} />
+      {folderEnc.modal}
 
       {/* 右键"从模板新建…" */}
       <TemplatePickerModal

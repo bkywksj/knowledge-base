@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use crate::error::AppError;
 
 /// 当前 Schema 版本
-pub const SCHEMA_VERSION: i32 = 73;
+pub const SCHEMA_VERSION: i32 = 74;
 
 /// `ai_models.max_context` 的历史默认值。v51 把旧默认 32000 统一抬到它，此后新建也默认填它 ——
 /// 所以存量里的 128000 分不清是用户填的还是默认值，v62 一律当作「未设置」。
@@ -113,6 +113,7 @@ pub fn migrate(conn: &Connection) -> Result<(), AppError> {
             70 => migrate_v70_to_v71(conn)?,
             71 => migrate_v71_to_v72(conn)?,
             72 => migrate_v72_to_v73(conn)?,
+            73 => migrate_v73_to_v74(conn)?,
             _ => {
                 return Err(AppError::Custom(format!("未知的数据库版本: {}", version)));
             }
@@ -2677,6 +2678,35 @@ fn migrate_v72_to_v73(conn: &Connection) -> Result<(), AppError> {
     ))?;
 
     set_version(conn, 73)?;
+    Ok(())
+}
+
+/// v73 -> v74：加密文件夹
+///
+/// `folders.is_encrypted = 1`：这个文件夹（含子文件夹）里的笔记一律加密，新建 / 移入的自动加密（见 services::folder_encrypt）。
+/// 只是个标记，不另设密码：加解密共用单篇加密的保险库主密码。
+///
+/// 同一版本顺带：**回收站里永久删除的笔记留一条同步删除记录**（sync_tombstones, kind = note）。
+/// 以前永久删除直接 DELETE，manifest 里这篇就凭空消失了 —— 远端 / 别的设备上还有它的「活」条目，
+/// 下次同步按「远端独有」原样拉回来（用户反馈：两端都永久删了，一同步又都回来了）。
+/// 触发器只认 `OLD.is_deleted = 1`（从回收站删），导入去重等对活笔记的硬删不会被当成用户删除传播出去。
+fn migrate_v73_to_v74(conn: &Connection) -> Result<(), AppError> {
+    log::info!("数据库迁移: v73 -> v74 (folders.is_encrypted 加密文件夹 + 永久删除留同步删除记录)");
+
+    let cols = list_columns(conn, "folders")?;
+    if !cols.iter().any(|c| c == "is_encrypted") {
+        conn.execute_batch("ALTER TABLE folders ADD COLUMN is_encrypted INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    conn.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS notes_purge_tombstone
+         AFTER DELETE ON notes WHEN OLD.stable_uuid IS NOT NULL AND OLD.is_deleted = 1
+         BEGIN
+             INSERT OR REPLACE INTO sync_tombstones (kind, stable_uuid, deleted_at)
+             VALUES ('note', OLD.stable_uuid, datetime('now', 'localtime'));
+         END;",
+    )?;
+
+    set_version(conn, 74)?;
     Ok(())
 }
 

@@ -37,7 +37,8 @@ import {
 } from "lucide-react";
 import { Modal, message } from "antd";
 import { writeText as writeClipboardText } from "@tauri-apps/plugin-clipboard-manager";
-import { aiChatApi, attachmentApi, folderApi, imageApi, linkApi, noteApi, tagApi, trashApi, videoApi } from "@/lib/api";
+import { aiChatApi, attachmentApi, folderApi, imageApi, linkApi, noteApi, tagApi, trashApi, vaultApi, videoApi } from "@/lib/api";
+import { useVaultGate } from "@/components/vault/useVaultGate";
 import { useAppStore } from "@/store";
 import type { Folder, Note, Tag } from "@/types";
 import { useKeyboardInset } from "@/hooks/useKeyboardInset";
@@ -158,6 +159,39 @@ export function MobileNoteEditor() {
   const [editor, setEditor] = useState<any | null>(null);
   const [, forceRender] = useState(0);
 
+  // 键盘弹起 / 切回 App 后把光标滚回可视区：键盘高度变化时整列会被 paddingBottom 压矮，
+  // ProseMirror 不会自己重新滚，正在编辑的那行（尤其表格尾部）就被压到键盘后面（用户反馈）
+  const prevInsetRef = useRef(0);
+  useEffect(() => {
+    const prev = prevInsetRef.current;
+    prevInsetRef.current = keyboardInset;
+    if (!editor || editor.isDestroyed || keyboardInset <= prev || !editor.isFocused) return;
+    // 等布局按新的 paddingBottom 重排后再滚
+    const id = requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!editor.isDestroyed && editor.isFocused) editor.commands.scrollIntoView();
+      }),
+    );
+    return () => cancelAnimationFrame(id);
+  }, [keyboardInset, editor]);
+  useEffect(() => {
+    if (!editor) return;
+    let timer: number | null = null;
+    const onVis = () => {
+      if (document.visibilityState !== "visible") return;
+      // 切回来时键盘可能已经在（inset 没变就不会触发上面那条），稍等系统恢复完视口再滚一次
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!editor.isDestroyed && editor.isFocused) editor.commands.scrollIntoView();
+      }, 350);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [editor]);
+
   const dirtyRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const savedHideTimerRef = useRef<number | null>(null);
@@ -173,12 +207,26 @@ export function MobileNoteEditor() {
   /** 上一篇 / 下一篇（阅读模式左右滑用） */
   const [neighbors, setNeighbors] = useState<Neighbors>({ prev: null, next: null, search: "" });
 
-  const readOnly = !!note?.is_encrypted;
+  // 加密笔记且保险库锁着：只读 + 显示「解锁查看」。解锁后和普通笔记一样编辑，保存时后端自动重新加密
+  const [encLocked, setEncLocked] = useState(false);
+  const encLockedRef = useRef(false);
+  const vaultGate = useVaultGate();
+  const readOnly = encLocked;
 
   const load = useCallback(async () => {
     if (!noteId || Number.isNaN(noteId)) return;
     try {
-      const n = await noteApi.get(noteId);
+      let n = await noteApi.get(noteId);
+      let locked = false;
+      if (n.is_encrypted) {
+        try {
+          n = { ...n, content: await vaultApi.decryptNote(n.id) };
+        } catch {
+          locked = true;
+        }
+      }
+      encLockedRef.current = locked;
+      setEncLocked(locked);
       // 白板也是一条笔记，但 content 是 Excalidraw JSON：交给富文本编辑器会显示成一坨 JSON，
       // 用户一改就被自动保存覆盖掉整块画布。同 PC 编辑器，在入口统一改道到白板页（列表 / 搜索 / 双链等入口都走这里）
       if (n.note_type === "whiteboard") {
@@ -196,7 +244,7 @@ export function MobileNoteEditor() {
       dirtyRef.current = false;
       setStatus("idle");
       setWords(n.word_count);
-      if (n.is_encrypted) setReadingMode(true);
+      if (locked) setReadingMode(true);
     } catch (e) {
       message.error(`加载笔记失败: ${e}`);
     }
@@ -227,7 +275,7 @@ export function MobileNoteEditor() {
 
   const doSave = useCallback(async () => {
     const n = noteRef.current;
-    if (!n || !dirtyRef.current || n.is_encrypted) return;
+    if (!n || !dirtyRef.current || encLockedRef.current) return;
     setStatus("saving");
     try {
       await noteApi.update(n.id, {
@@ -292,6 +340,35 @@ export function MobileNoteEditor() {
       }
     };
   }, [doSave]);
+
+  /** 加密 / 取消加密这篇（同电脑端）：先确保保险库解锁，开关前先落盘未保存的内容 */
+  async function toggleEncrypt() {
+    const n = noteRef.current;
+    if (!n) return;
+    setMoreOpen(false);
+    if (!(await vaultGate.ensureUnlocked())) return;
+    const wasEncrypted = n.is_encrypted;
+    Modal.confirm({
+      title: wasEncrypted ? "取消加密？" : "加密这篇笔记？",
+      content: wasEncrypted
+        ? "正文将还原成普通笔记，可被搜索和 AI 读取。"
+        : "加密后正文和图片只有输入主密码才能看，不参与搜索和 AI；标题仍可见。",
+      okText: wasEncrypted ? "取消加密" : "加密",
+      cancelText: "取消",
+      centered: true,
+      onOk: async () => {
+        try {
+          await flush();
+          if (wasEncrypted) await vaultApi.disableEncrypt(n.id);
+          else await vaultApi.encryptNote(n.id);
+          message.success(wasEncrypted ? "已取消加密" : "已加密");
+          await load();
+        } catch (e) {
+          message.error(String(e));
+        }
+      },
+    });
+  }
 
   async function togglePin() {
     const n = noteRef.current;
@@ -510,8 +587,8 @@ export function MobileNoteEditor() {
 
   /** 历史版本：先落盘（同 PC），否则恢复会冲掉没存的内容、手动存档也存不到最新 */
   async function openHistory() {
-    if (readOnly) {
-      message.info("加密笔记的历史版本请在桌面端查看");
+    if (note?.is_encrypted) {
+      message.info("加密笔记不保留历史版本");
       return;
     }
     await flush();
@@ -626,7 +703,7 @@ export function MobileNoteEditor() {
       label: "源码模式",
       icon: <CodeXml size={20} />,
       extra: <MSwitch on={sourceMode} />,
-      onClick: () => (readOnly ? message.info("加密笔记手机端只读") : setSource(!sourceMode)),
+      onClick: () => (readOnly ? message.info("先解锁这篇加密笔记") : setSource(!sourceMode)),
     },
     { key: "move", label: "移动到…", icon: <FolderInput size={20} />, onClick: () => setMoveOpen(true) },
     { key: "share", label: "导出 / 分享", icon: <Share2 size={20} />, extra: "Markdown · 纯文本", onClick: () => void flush().then(() => setShareOpen(true)) },
@@ -753,15 +830,23 @@ export function MobileNoteEditor() {
         </div>
         {/* 「更新于 · 字数」同原型挪进「…」面板的副标题，标题区只留路径 / 标签 / 链入 */}
 
-        {readOnly && (
-          <div className="mt-4 flex items-start gap-2 rounded-[var(--m-r-l)] p-3 text-[14px] leading-[1.6]" style={{ background: "var(--m-warn-soft)", color: "var(--m-warn)" }}>
-            <Lock size={16} className="mt-0.5 shrink-0" />
-            这篇笔记已加密，手机端暂不能解密编辑，请在桌面端打开。
-          </div>
-        )}
-
         <div className="m-editor-body mt-6">
-          {sourceMode && !readOnly ? (
+          {readOnly ? (
+            <div className="kb-enc-locked">
+              <Lock size={36} strokeWidth={1.6} />
+              <div className="kb-enc-locked-title">这篇笔记已加密</div>
+              <div className="kb-enc-locked-desc">输入主密码（和电脑端同一个）解锁后即可查看和编辑</div>
+              <button
+                type="button"
+                className="m-btn"
+                onClick={async () => {
+                  if (await vaultGate.ensureUnlocked()) await load();
+                }}
+              >
+                解锁查看
+              </button>
+            </div>
+          ) : sourceMode ? (
             <textarea
               value={sourceText}
               readOnly={readingMode}
@@ -801,6 +886,14 @@ export function MobileNoteEditor() {
           ) : null}
         </div>
       </main>
+
+      {/* 表格工具条停靠位：光标在表格里时 TableBubbleMenu 传送进来（手机不再浮在表格顶上，
+          表格一上滑就被顶到状态栏里）；空的时候 :empty 隐藏、不占高度 */}
+      <div
+        id="kb-table-dock"
+        className="kb-table-dock shrink-0"
+        style={{ paddingBottom: !showFormatBar && !keyboardInset ? "env(safe-area-inset-bottom, 0px)" : 0 }}
+      />
 
       {/* 键盘上方的格式条：常用项钉住、可横滑（阅读 / 源码 / 只读时不显示） */}
       {showFormatBar && (
@@ -916,17 +1009,10 @@ export function MobileNoteEditor() {
           { key: "hide", label: note?.is_hidden ? "已隐藏" : "隐藏", icon: <EyeOff size={22} />, active: !!note?.is_hidden, onClick: () => void toggleHidden() },
           {
             key: "encrypt",
-            label: readOnly ? "已加密" : "加密",
+            label: note?.is_encrypted ? "已加密" : "加密",
             icon: <Lock size={22} />,
-            active: readOnly,
-            // 加密要先解锁 Vault（主密码），手机端没有这套流程；说法与「我的」页一致
-            onClick: () =>
-              Modal.info({
-                title: readOnly ? "这篇笔记已加密" : "笔记加密在桌面端设置",
-                content: readOnly ? "手机端只能看到占位内容，解密、取消加密请在桌面端操作。" : "在桌面端解锁加密 Vault 后可加密这篇笔记；加密后手机端只读。",
-                okText: "知道了",
-                centered: true,
-              }),
+            active: !!note?.is_encrypted,
+            onClick: () => void toggleEncrypt(),
           },
           { key: "mindmap", label: "思维导图", icon: <Network size={22} />, onClick: () => openViewer("mindmap") },
           { key: "slideshow", label: "演示", icon: <Presentation size={22} />, onClick: () => openViewer("slideshow") },
@@ -935,6 +1021,7 @@ export function MobileNoteEditor() {
         onClose={() => setMoreOpen(false)}
       />
 
+      {vaultGate.modal}
       <NoteOutlineSheet open={outlineOpen} onClose={() => setOutlineOpen(false)} editor={editor} />
       {note && <NoteHistorySheet open={historyOpen} onClose={() => setHistoryOpen(false)} noteId={note.id} onRestored={applyRestored} />}
       {note && <NoteTagsSheet open={tagsOpen} onClose={() => setTagsOpen(false)} noteId={note.id} tags={tags} onChange={setTags} />}
@@ -949,7 +1036,7 @@ export function MobileNoteEditor() {
               onClose={closeMindMap}
               defaultEditing={mindMapEditDefault}
               editBlockedReason={
-                readOnly ? "加密笔记手机端只读" : readingMode ? "阅读模式下不能编辑，先切回顶部的「编辑」" : undefined
+                readOnly ? "先解锁这篇加密笔记" : readingMode ? "阅读模式下不能编辑，先切回顶部的「编辑」" : undefined
               }
               onMarkdownChange={(md) => {
                 contentRef.current = md;

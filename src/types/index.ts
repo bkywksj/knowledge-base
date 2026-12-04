@@ -259,6 +259,14 @@ export interface Folder {
   note_count: number;
   /** 自定义图标颜色（hex `#RRGGBB`）；null = 默认主题色 */
   color: string | null;
+  /** 加密文件夹（v74）：里面（含子文件夹）的笔记一律加密；只是自身标记，祖先是否加密见 isFolderEncrypted */
+  is_encrypted?: boolean;
+}
+
+/** encrypt_folder / decrypt_folder 的结果：成功 / 失败篇数 */
+export interface FolderEncryptResult {
+  done: number;
+  failed: number;
 }
 
 /**

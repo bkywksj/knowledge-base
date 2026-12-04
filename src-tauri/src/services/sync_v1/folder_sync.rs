@@ -29,6 +29,10 @@ pub fn folder_content_hash(f: &FolderManifestEntry) -> String {
         h.update(part.as_bytes());
         h.update(b"\n");
     }
+    // v74：只有加密文件夹才把标记算进哈希——普通文件夹哈希和老版本一致，升级后不会全量重推
+    if f.is_encrypted {
+        h.update(b"encrypted\n");
+    }
     format!("{:x}", h.finalize())
 }
 
@@ -48,6 +52,7 @@ pub fn build_folder_entries(db: &Database) -> Result<Vec<FolderManifestEntry>, A
             sort_order: 0,
             color: None,
             tombstone: true,
+            is_encrypted: false,
         });
     }
     for f in &mut out {
@@ -231,6 +236,7 @@ mod tests {
             sort_order: 0,
             color: None,
             tombstone: false,
+            is_encrypted: false,
         };
         f.content_hash = folder_content_hash(&f);
         f

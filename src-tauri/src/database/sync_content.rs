@@ -17,6 +17,8 @@ use crate::models::{
 pub const TOMBSTONE_KIND_PROMPT: &str = "prompt";
 pub const TOMBSTONE_KIND_NOTE_TEMPLATE: &str = "note_template";
 pub const TOMBSTONE_KIND_FOLDER: &str = "folder";
+/// v74：回收站里永久删除的笔记（notes 行已经没了，靠这条记录告诉别的设备「它被删了」）
+pub const TOMBSTONE_KIND_NOTE: &str = "note";
 
 /// 配对用的本地文件夹行：(id, stable_uuid, parent_id, name)
 pub type FolderSyncRow = (i64, Option<String>, Option<i64>, String);
@@ -354,7 +356,7 @@ impl Database {
         let conn = self.conn_lock()?;
         let mut stmt = conn.prepare(
             "SELECT f.stable_uuid, COALESCE(f.updated_at, f.created_at), f.name, p.stable_uuid,
-                    f.sort_order, f.color
+                    f.sort_order, f.color, f.is_encrypted
              FROM folders f LEFT JOIN folders p ON p.id = f.parent_id
              WHERE f.stable_uuid IS NOT NULL",
         )?;
@@ -369,6 +371,7 @@ impl Database {
                     sort_order: r.get(4)?,
                     color: r.get(5)?,
                     tombstone: false,
+                    is_encrypted: r.get::<_, i32>(6)? != 0,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -438,17 +441,17 @@ impl Database {
                 };
                 tx.execute(
                     "UPDATE folders SET name = ?1, parent_id = ?2, sort_order = ?3, color = ?4,
-                        updated_at = ?5
+                        updated_at = ?5, is_encrypted = ?7
                      WHERE id = ?6",
-                    params![e.name, parent_id, e.sort_order, e.color, e.updated_at, id],
+                    params![e.name, parent_id, e.sort_order, e.color, e.updated_at, id, e.is_encrypted as i32],
                 )?;
                 id
             }
             None => {
                 tx.execute(
-                    "INSERT INTO folders (stable_uuid, name, parent_id, sort_order, color, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![e.stable_id, e.name, parent_id, e.sort_order, e.color, e.updated_at],
+                    "INSERT INTO folders (stable_uuid, name, parent_id, sort_order, color, updated_at, is_encrypted)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![e.stable_id, e.name, parent_id, e.sort_order, e.color, e.updated_at, e.is_encrypted as i32],
                 )?;
                 tx.last_insert_rowid()
             }

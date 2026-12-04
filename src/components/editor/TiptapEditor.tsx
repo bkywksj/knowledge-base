@@ -13,8 +13,13 @@ import { Mathematics } from "@tiptap/extension-mathematics";
 import Typography from "@tiptap/extension-typography";
 import { Table } from "@tiptap/extension-table";
 import { TableRow } from "@tiptap/extension-table-row";
-import { TableCell } from "@tiptap/extension-table-cell";
-import { TableHeader } from "@tiptap/extension-table-header";
+import {
+  AlignedTableCell,
+  AlignedTableHeader,
+  TableAlignSync,
+  gfmDelimiter,
+  headerRowAligns,
+} from "./tableAlign";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
 import type { EditorState } from "@tiptap/pm/state";
@@ -31,6 +36,7 @@ import Subscript from "@tiptap/extension-subscript";
 import { FigureImage } from "./FigureExtension";
 import { ImageLightbox } from "./ImageLightbox";
 import { repairBrokenImgTags } from "@/lib/imgAltRepair";
+import { escapeBlockMarkersAfterHardBreak } from "@/lib/hardBreakEscape";
 import { HeadingFold, HEADING_FOLD_REFRESH, HEADING_FOLD_KEY } from "./HeadingFold";
 import {
   HeadingNumber,
@@ -53,10 +59,16 @@ import {
 import { Markdown } from "tiptap-markdown";
 import { DocumentWithFrontMatter, FrontMatter } from "./FrontMatter";
 
-/** 从编辑器读出 Markdown 字符串（tiptap-markdown 注入的 storage 无类型） */
+/** 从编辑器读出 Markdown 字符串（tiptap-markdown 注入的 storage 无类型）
+ *  段内换行后面的「1.」「-」等转义掉，否则重开时会变成真列表、行尾多出「\」（见 hardBreakEscape） */
 function getEditorMarkdown(editor: { storage: unknown }): string {
   const storage = editor.storage as { markdown?: { getMarkdown: () => string } };
-  return storage.markdown?.getMarkdown() ?? "";
+  return escapeBlockMarkersAfterHardBreak(storage.markdown?.getMarkdown() ?? "");
+}
+
+/** 正文读入编辑器前的修复：被截断的 <img>、段内换行后被误当成列表的行（已经存坏的旧笔记也能显示对） */
+function prepareMarkdown(md: string): string {
+  return escapeBlockMarkersAfterHardBreak(repairBrokenImgTags(md));
 }
 
 /**
@@ -206,8 +218,9 @@ const TableWithMarkdown = Table.extend({
             state.write(" |");
             state.ensureNewLine();
             if (!i) {
-              const delimiterRow = Array.from({ length: row.childCount })
-                .map(() => "---")
+              // 列对齐写进分隔行（:---: / ---:），取首行各格的 align（见 tableAlign.ts）
+              const delimiterRow = headerRowAligns(row)
+                .map((a) => gfmDelimiter(a))
                 .join(" | ");
               state.write(`| ${delimiterRow} |`);
               state.ensureNewLine();
@@ -1680,8 +1693,9 @@ export function TiptapEditor({
         cellMinWidth: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? 88 : 25,
       }),
       TableRow,
-      TableCell,
-      TableHeader,
+      AlignedTableCell,
+      AlignedTableHeader,
+      TableAlignSync,
       TextAlign.configure({
         types: ["heading", "paragraph"],
       }),
@@ -1775,7 +1789,7 @@ export function TiptapEditor({
       SearchAndReplace,
     ],
     // Word 导入的旧笔记里有被空行截断的 <img>（显示成源码），解析前先修回
-    content: repairBrokenImgTags(content),
+    content: prepareMarkdown(content),
     onCreate: ({ editor }) => {
       // T-011: 初始内容里如果含 $..$ / $$..$$ 字面量，编辑器创建后立即升级为 math 节点
       // 用自定义 migrate 而非官方 `migrateMathStrings`：官方只处理单行 $..$ 且会
@@ -2426,7 +2440,7 @@ export function TiptapEditor({
         }
       }
       isExternalUpdate.current = true;
-      editor.commands.setContent(repairBrokenImgTags(content), { emitUpdate: false });
+      editor.commands.setContent(prepareMarkdown(content), { emitUpdate: false });
       // T-011: 把刚 setContent 进来的 markdown 里的 $..$ / $$..$$ 升级成 math 节点
       // tiptap-markdown 解析后是普通文本，自定义 migrate 同时处理行内 + 多行块级
       try {

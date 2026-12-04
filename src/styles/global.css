@@ -1495,13 +1495,39 @@ body,
 .tiptap table td,
 .tiptap table th {
   border: 1px solid var(--ant-color-border, #d9d9d9);
-  padding: 6px 10px;
+  padding: var(--kb-table-cell-py, 6px) var(--kb-table-cell-px, 10px);
+  line-height: var(--kb-table-line-height, 1.6);
   vertical-align: top;
   position: relative;
   min-width: 60px;
 }
 
-/* 设置 → 编辑器「表格内容垂直居中」：纯显示偏好，不写进 .md（Markdown 表格存不下单元格垂直对齐） */
+/* 单元格里的段落不吃正文的「段后距」（.editor-content-area .tiptap p 的 1.05em）：
+   那段留白会把每行撑高，还让「垂直居中」看起来仍是顶端对齐（内容 + 下方空白一起居中）。
+   :is() 抬高优先级，压过 PC 正文规则与 .tiptap p；同格多段之间只留一点间隔 */
+:is(.editor-content-area, .tiptap-wrapper, .tiptap) .tiptap table :is(td, th) > *,
+.tiptap table :is(td, th) > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+:is(.editor-content-area, .tiptap-wrapper, .tiptap) .tiptap table :is(td, th) > * + *,
+.tiptap table :is(td, th) > * + * {
+  margin-top: 0.3em;
+}
+
+/* 表格行距（全局显示偏好，表格工具栏 / 设置里切换）：紧凑 / 标准（默认）/ 宽松 */
+:root[data-editor-table-density="compact"] {
+  --kb-table-cell-py: 2px;
+  --kb-table-cell-px: 8px;
+  --kb-table-line-height: 1.45;
+}
+:root[data-editor-table-density="loose"] {
+  --kb-table-cell-py: 10px;
+  --kb-table-cell-px: 12px;
+  --kb-table-line-height: 1.8;
+}
+
+/* 表格内容垂直居中（全局显示偏好，表格工具栏 / 设置里切换）：不写进 .md（Markdown 表格存不下单元格垂直对齐） */
 :root[data-editor-table-vcenter="1"] .tiptap table td,
 :root[data-editor-table-vcenter="1"] .tiptap table th {
   vertical-align: middle;
@@ -1529,6 +1555,114 @@ body,
 }
 
 /* 暗色模式选中 — 见 themes.css */
+
+/* 手机：表格工具条停靠在底部格式条上方（MobileNoteEditor 的 #kb-table-dock），没内容时不占位 */
+.kb-table-dock:empty {
+  display: none;
+}
+.kb-table-dock {
+  background: var(--m-page, var(--ant-color-bg-container));
+  border-top: 0.5px solid var(--m-hair, var(--ant-color-border-secondary));
+}
+.kb-table-dock-bar {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.kb-table-dock-bar::-webkit-scrollbar {
+  display: none;
+}
+.kb-table-dock-bar .ant-btn {
+  flex: 0 0 auto;
+  min-width: 40px !important;
+  height: 40px !important;
+}
+
+/* 加密笔记未解锁时的编辑区占位（电脑 / 手机共用） */
+.kb-enc-locked {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 72px 16px;
+  text-align: center;
+  color: var(--ant-color-text-tertiary, #999);
+}
+.kb-enc-locked-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ant-color-text, #000);
+}
+.kb-enc-locked-desc {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+/* 全屏看表格（TableZoomViewer） */
+.kb-table-zoom {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  background: var(--ant-color-bg-container, #fff);
+  padding-top: var(--kb-safe-top, env(safe-area-inset-top, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.kb-table-zoom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 48px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+.kb-table-zoom-bar button {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ant-color-text, #000);
+  cursor: pointer;
+}
+.kb-table-zoom-bar button:hover {
+  background: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
+}
+.kb-table-zoom-pct {
+  margin-right: auto;
+  padding-left: 8px;
+  font-size: 13px;
+  color: var(--ant-color-text-secondary, #666);
+  font-variant-numeric: tabular-nums;
+}
+.kb-table-zoom-host {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.kb-table-zoom-host:active {
+  cursor: grabbing;
+}
+.kb-table-zoom-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+  user-select: none;
+}
 
 /* 表格列拖拽调整宽度手柄 */
 .tiptap .column-resize-handle {

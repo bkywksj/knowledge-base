@@ -40,6 +40,7 @@ pub mod export_merge;
 #[cfg(desktop)]
 pub mod export_word;
 pub mod folder;
+pub mod folder_encrypt;
 pub mod folder_watch;
 pub mod hash;
 pub mod hidden_pin;

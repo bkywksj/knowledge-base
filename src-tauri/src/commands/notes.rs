@@ -1,4 +1,5 @@
 use crate::models::{Note, NoteImageRef, NoteInput, NoteQuery, PageResult};
+use crate::services::folder_encrypt::FolderEncryptService;
 use crate::services::note::NoteService;
 #[cfg(desktop)]
 use crate::services::popout_window;
@@ -12,7 +13,12 @@ pub fn create_note(
     state: tauri::State<'_, AppState>,
     input: NoteInput,
 ) -> Result<Note, String> {
-    NoteService::create(&state.db, &input).map_err(|e| e.to_string())
+    let note = NoteService::create(&state.db, &input).map_err(|e| e.to_string())?;
+    // 建在加密文件夹里 → 立刻加密（保险库锁着就等解锁时补）
+    if FolderEncryptService::ensure_note_encrypted(&state.db, &state.vault, &state.data_dir, note.id) {
+        return NoteService::get(&state.db, note.id).map_err(|e| e.to_string());
+    }
+    Ok(note)
 }
 
 /// 更新笔记
@@ -26,7 +32,12 @@ pub fn update_note(
     id: i64,
     input: NoteInput,
 ) -> Result<Note, String> {
-    let note = NoteService::update(&state.db, id, &input).map_err(|e| e.to_string())?;
+    // 加密笔记自动重新加密；普通笔记移进加密文件夹（改 folder_id）后顺手加密
+    let mut note = NoteService::update_with_vault(&state.db, &state.vault, id, &input)
+        .map_err(|e| e.to_string())?;
+    if FolderEncryptService::ensure_note_encrypted(&state.db, &state.vault, &state.data_dir, id) {
+        note = NoteService::get(&state.db, id).map_err(|e| e.to_string())?;
+    }
     let _ = window.app_handle().emit(
         "note:updated",
         serde_json::json!({
@@ -73,7 +84,9 @@ pub fn move_note_to_folder(
     note_id: i64,
     folder_id: Option<i64>,
 ) -> Result<(), String> {
-    NoteService::move_to_folder(&state.db, note_id, folder_id).map_err(|e| e.to_string())
+    NoteService::move_to_folder(&state.db, note_id, folder_id).map_err(|e| e.to_string())?;
+    FolderEncryptService::ensure_note_encrypted(&state.db, &state.vault, &state.data_dir, note_id);
+    Ok(())
 }
 
 /// 批量重排同一 folder 内笔记的 sort_order
@@ -104,7 +117,11 @@ pub fn move_notes_batch(
     ids: Vec<i64>,
     folder_id: Option<i64>,
 ) -> Result<usize, String> {
-    NoteService::move_batch(&state.db, &ids, folder_id).map_err(|e| e.to_string())
+    let n = NoteService::move_batch(&state.db, &ids, folder_id).map_err(|e| e.to_string())?;
+    for &id in &ids {
+        FolderEncryptService::ensure_note_encrypted(&state.db, &state.vault, &state.data_dir, id);
+    }
+    Ok(n)
 }
 
 /// 批量软删除（移入回收站）；返回实际删除的条数

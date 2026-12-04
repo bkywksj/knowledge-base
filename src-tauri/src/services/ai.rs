@@ -4548,9 +4548,11 @@ mod draft_note_tests {
                 children: vec![],
                 note_count: 0,
                 color: None,
+                is_encrypted: false,
             }],
             note_count: 0,
             color: None,
+            is_encrypted: false,
         };
         let mut out = Vec::new();
         collect_folder_paths(&[f], "", &mut out);

@@ -43,6 +43,7 @@ import {
   editorDomToSelfContainedHtml,
 } from "@/lib/printNote";
 import { VaultModal } from "@/components/vault/VaultModal";
+import { useVaultGate } from "@/components/vault/useVaultGate";
 import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -760,6 +761,9 @@ function DesktopNoteEditorPage() {
   const [note, setNote] = useState<Note | null>(null);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
+  // 加密笔记但保险库锁着：编辑区换成「解锁查看」面板（旧版在这里直接显示占位符，在上面打字会把明文存进库）
+  const [encLocked, setEncLocked] = useState(false);
+  const vaultGate = useVaultGate();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -1027,6 +1031,16 @@ function DesktopNoteEditorPage() {
     });
   }, []);
 
+  /** 加密笔记：解密出正文替换占位符；保险库锁着返回 null。普通笔记原样返回 */
+  const withPlainContent = useCallback(async (n: Note): Promise<Note | null> => {
+    if (!n.is_encrypted) return n;
+    try {
+      return { ...n, content: await vaultApi.decryptNote(n.id) };
+    } catch {
+      return null;
+    }
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     loadSeqRef.current = noteId; // 标记当前活跃笔记，供后台元数据加载做竞态守卫
@@ -1035,7 +1049,7 @@ function DesktopNoteEditorPage() {
       // 旧实现把 noteApi.get 和 tagApi.list()/folderApi.list()（全局列表，随库规模
       // 增长变慢）捆在同一个 Promise.all，5 条全 resolve 才放行渲染 → 正文被无关的
       // 全局元数据查询阻塞，打开变卡。拆开后：正文一拿到立刻显示，元数据后台补。
-      const noteData = await noteApi.get(noteId);
+      let noteData = await noteApi.get(noteId);
 
       // 白板也是一条笔记，但 content 是 Excalidraw JSON —— 交给 Markdown 编辑器
       // 只会渲染出一坨乱码，保存还会把画布覆盖掉。这里统一改道到白板画布。
@@ -1047,6 +1061,11 @@ function DesktopNoteEditorPage() {
         navigate(`/whiteboard/${noteId}`, { replace: true });
         return;
       }
+
+      // 加密笔记：解锁状态下直接解密显示、照常编辑（保存时后端自动重新加密）；锁着就显示解锁面板
+      const plain = await withPlainContent(noteData);
+      setEncLocked(plain == null);
+      if (plain) noteData = plain;
 
       setNote(noteData);
       openTab({
@@ -1099,7 +1118,7 @@ function DesktopNoteEditorPage() {
       navigate("/notes");
       setLoading(false);
     }
-  }, [noteId, navigate, openTab, getDraft, clearDraft, setTabDirty, restoreScrollForNote]);
+  }, [noteId, navigate, openTab, getDraft, clearDraft, setTabDirty, restoreScrollForNote, withPlainContent]);
 
   useEffect(() => {
     if (id) loadData();
@@ -1169,8 +1188,14 @@ function DesktopNoteEditorPage() {
 
       const reload = async () => {
         try {
-          const fresh = await noteApi.get(noteId);
+          const raw = await noteApi.get(noteId);
+          const fresh = await withPlainContent(raw);
           if (cancelled) return;
+          if (!fresh) {
+            setNote(raw);
+            setEncLocked(true);
+            return;
+          }
           setNote(fresh);
           setTitle(fresh.title);
           setContent(fresh.content);
@@ -1269,7 +1294,8 @@ function DesktopNoteEditorPage() {
         content,
         folder_id: note?.folder_id,
       });
-      setNote(updated);
+      // 加密笔记返回的 content 是占位符，内存里保留当前明文（导出 / 复制等地方读 note.content）
+      setNote(updated.is_encrypted ? { ...updated, content } : updated);
       setDirty(false);
       setTabDirty(noteId, false);
       updateTabTitle(noteId, updated.title);
@@ -1685,10 +1711,12 @@ function DesktopNoteEditorPage() {
         // 先把当前编辑器未保存的 content 落库，否则 encrypt_note 读到的是老内容
         if (dirty) await handleSave(true);
         await vaultApi.encryptNote(noteId);
-        message.success("已加密（主界面将显示占位文本）");
+        message.success("已加密：正文加密保存，解锁状态下可照常编辑");
       }
-      // 重新拉笔记以拿到最新 is_encrypted / content 占位符
-      const fresh = await noteApi.get(noteId);
+      // 重新拉笔记以拿到最新 is_encrypted；加密后保险库是解锁的，解密回明文继续显示
+      const raw = await noteApi.get(noteId);
+      const fresh = (await withPlainContent(raw)) ?? raw;
+      setEncLocked(fresh === raw && raw.is_encrypted);
       setNote(fresh);
       setContent(fresh.content);
       setTitle(fresh.title);
@@ -2805,8 +2833,23 @@ function DesktopNoteEditorPage() {
             />
           </div>
 
-          {/* 内容编辑区：源码模式直接编辑 markdown 原文，否则走 Tiptap 富文本 */}
-          {sourceMode ? (
+          {/* 内容编辑区：加密且未解锁 → 解锁面板；源码模式直接编辑 markdown 原文，否则走 Tiptap 富文本 */}
+          {encLocked ? (
+            <div className="kb-enc-locked">
+              <Lock size={36} strokeWidth={1.6} />
+              <div className="kb-enc-locked-title">这篇笔记已加密</div>
+              <div className="kb-enc-locked-desc">输入主密码解锁后即可查看和编辑，本次运行期间保持解锁</div>
+              <Button
+                type="primary"
+                icon={<Unlock size={14} />}
+                onClick={async () => {
+                  if (await vaultGate.ensureUnlocked()) void loadData();
+                }}
+              >
+                解锁查看
+              </Button>
+            </div>
+          ) : sourceMode ? (
             <MarkdownSourceEditor value={content} onChange={handleContentChange} />
           ) : (
             <TiptapEditor
@@ -3183,9 +3226,15 @@ function DesktopNoteEditorPage() {
         mode={vaultModal.mode}
         onClose={() => setVaultModal((s) => ({ ...s, open: false }))}
         onSuccess={() => {
+          // 锁着的加密笔记：解锁后直接把正文载出来
+          if (encLocked) {
+            void loadData();
+            return;
+          }
           message.info("保险库已就绪，再次点击锁图标即可加密此笔记");
         }}
       />
+      {vaultGate.modal}
     </div>
   );
 }

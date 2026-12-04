@@ -6,6 +6,15 @@ use crate::services::sync_v1::attachment_scan::extract_local_refs;
 /// 单篇笔记最多回传的图片数，防一篇图墙笔记撑爆 IPC 载荷 / 刷屏 AI 回答下方。
 const MAX_IMAGES_PER_NOTE: usize = 12;
 
+/// 加密笔记 content 列里的占位符（真正的正文在 encrypted_blob）。注意同步拉下来的加密笔记占位是「🔒 已加密」，
+/// 判断「传进来的是不是占位符」用 [`is_encrypted_placeholder`]，别拿它做相等比较。
+pub const ENCRYPTED_PLACEHOLDER: &str = "🔒 已加密内容——请解锁后查看";
+
+/// 传入的正文是否只是加密占位符（各版本 / 同步写入的占位都以「🔒 已加密」开头）
+pub fn is_encrypted_placeholder(content: &str) -> bool {
+    content.trim_start().starts_with("🔒 已加密")
+}
+
 /// 笔记服务
 pub struct NoteService;
 
@@ -65,6 +74,34 @@ impl NoteService {
         // 因为 capture_auto 会自己去 get_note，在 DAO 的锁内再调会把同一个 Mutex 锁死。
         crate::services::snapshot::capture_auto(db, id);
         db.update_note(id, input)
+    }
+
+    /// 保存笔记（编辑器等 IPC 入口走这里）：加密笔记自动重新加密，普通笔记同 [`Self::update`]。
+    ///
+    /// 加密笔记三种情况：
+    /// - 传来的正文是占位符（只改了标题 / 文件夹，或者没解锁的入口原样传回）→ 只更新标题，密文不动
+    /// - 保险库已解锁 → 把新正文加密写进 blob，content 继续是占位符
+    /// - 保险库锁着 → 拒绝保存；绝不把明文写进 content（旧实现就是这样漏的：在占位符上打字会把明文存进库，
+    ///   之后取消加密又被旧密文覆盖、内容丢失）
+    pub fn update_with_vault(
+        db: &Database,
+        vault: &std::sync::RwLock<crate::services::vault::VaultState>,
+        id: i64,
+        input: &NoteInput,
+    ) -> Result<Note, AppError> {
+        let encrypted = db.get_note_is_encrypted(id)?;
+        if !encrypted {
+            return Self::update(db, id, input);
+        }
+        if input.title.trim().is_empty() {
+            return Err(AppError::InvalidInput("笔记标题不能为空".into()));
+        }
+        if is_encrypted_placeholder(&input.content) {
+            return db.update_encrypted_note(id, &input.title, input.folder_id, None);
+        }
+        let blob = crate::services::vault::VaultService::encrypt_plaintext(vault, input.content.as_bytes())
+            .map_err(|_| AppError::Custom("保险库已锁定，请先解锁再保存这篇加密笔记".to_string()))?;
+        db.update_encrypted_note(id, &input.title, input.folder_id, Some(&blob))
     }
 
     /// 批量移动笔记到指定文件夹；返回实际移动的条数
@@ -257,8 +294,7 @@ impl NoteService {
             note.content.as_bytes(),
         )?;
         // 占位符不会参与 FTS5 匹配（跟标题分隔开）；前端也用它做"已加密"提示
-        const PLACEHOLDER: &str = "🔒 已加密内容——请解锁后查看";
-        db.enable_note_encryption(id, PLACEHOLDER, &blob)?;
+        db.enable_note_encryption(id, ENCRYPTED_PLACEHOLDER, &blob)?;
 
         // 立即迁移图片到 .enc。失败则回滚 DB，避免出现"DB 已加密但图片仍是明文"的不一致状态
         if let Err(e) = crate::services::image::ImageService::migrate_note_images(
@@ -312,8 +348,7 @@ impl NoteService {
             crate::services::image::ImageMigration::Decrypt,
         ) {
             log::error!("笔记 {} 图片解密迁移失败，回滚 DB 解密：{}", id, e);
-            const PLACEHOLDER: &str = "🔒 已加密内容——请解锁后查看";
-            db.enable_note_encryption(id, PLACEHOLDER, &blob)?;
+            db.enable_note_encryption(id, ENCRYPTED_PLACEHOLDER, &blob)?;
             return Err(AppError::Custom(format!("图片解密迁移失败：{}", e)));
         }
         Ok(())

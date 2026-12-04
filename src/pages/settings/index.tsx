@@ -48,6 +48,7 @@ import {
   EDITOR_READING_WIDTH_OPTIONS,
   EDITOR_READING_WIDTH_LABELS,
   EDITOR_RULE_LABELS,
+  EDITOR_TABLE_DENSITY_LABELS,
   UI_SCALE_OPTIONS,
   AUTO_SAVE_DELAY_OPTIONS,
   LAYOUT_PRESETS,
@@ -56,6 +57,7 @@ import {
   type EditorFontFamily,
   type EditorFontPreset,
   type EditorRuleLines,
+  type EditorTableDensity,
   type LayoutPresetId,
 } from "@/store";
 import { importWordFiles } from "@/lib/wordImport";
@@ -496,6 +498,8 @@ function DesktopSettingsPage() {
   const editorGuideLine = useAppStore((s) => s.editorGuideLine);
   const editorTableVCenter = useAppStore((s) => s.editorTableVCenter);
   const setEditorTableVCenter = useAppStore((s) => s.setEditorTableVCenter);
+  const editorTableDensity = useAppStore((s) => s.editorTableDensity);
+  const setEditorTableDensity = useAppStore((s) => s.setEditorTableDensity);
   const setEditorHeadingNumberFormat = useAppStore(
     (s) => s.setEditorHeadingNumberFormat,
   );
@@ -2472,10 +2476,33 @@ function DesktopSettingsPage() {
           <div>
             <div>表格内容垂直居中</div>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              单元格文字上下居中（默认顶端对齐）；只影响显示，不改笔记内容
+              单元格文字上下居中（默认顶端对齐）；也可在表格工具栏里切换，只影响显示
             </Text>
           </div>
           <Switch checked={editorTableVCenter} onChange={setEditorTableVCenter} />
+        </div>
+
+        <div
+          className="flex items-center justify-between py-1 mt-2"
+          style={{ borderTop: "1px solid var(--ant-color-border-secondary, #f0f0f0)", paddingTop: 12 }}
+        >
+          <div>
+            <div>表格行距</div>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              单元格的上下留白与行高；也可在表格工具栏里切换，只影响显示
+            </Text>
+          </div>
+          <Radio.Group
+            optionType="button"
+            buttonStyle="solid"
+            size="small"
+            value={editorTableDensity}
+            onChange={(e) => setEditorTableDensity(e.target.value as EditorTableDensity)}
+            options={(Object.keys(EDITOR_TABLE_DENSITY_LABELS) as EditorTableDensity[]).map((k) => ({
+              value: k,
+              label: EDITOR_TABLE_DENSITY_LABELS[k],
+            }))}
+          />
         </div>
 
         <div

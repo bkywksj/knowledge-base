@@ -854,10 +854,40 @@ impl Database {
         Ok(result)
     }
 
-    /// 更新加密笔记的密文（不改 is_encrypted / placeholder；用于"已加密态下编辑"保存）
+    /// 保存加密笔记：改标题 / 所在文件夹，`blob = Some` 时同时换密文。
     ///
-    /// 预留给 T-007b：解锁态下直接在编辑器里编辑加密笔记，保存时重加密写回。
-    /// v1 的流程是"取消加密 → 编辑 → 重新加密"，暂未调用。
+    /// content 列始终保持占位符不动 —— 明文绝不落进 content（否则全文检索、AI、同步明文通道都能读到）。
+    /// `blob = None` 用于「只改了标题」（调用方传回来的正文就是占位符）。
+    pub fn update_encrypted_note(
+        &self,
+        id: i64,
+        title: &str,
+        folder_id: Option<i64>,
+        blob: Option<&[u8]>,
+    ) -> Result<Note, AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Custom(e.to_string()))?;
+        let normalized = crate::database::links::normalize_title(title);
+        let affected = conn.execute(
+            "UPDATE notes SET title = ?1, folder_id = ?2, title_normalized = ?3,
+                    encrypted_blob = COALESCE(?4, encrypted_blob),
+                    updated_at = datetime('now', 'localtime')
+             WHERE id = ?5 AND is_deleted = 0 AND is_encrypted = 1",
+            params![title, folder_id, normalized, blob, id],
+        )?;
+        if affected == 0 {
+            return Err(AppError::NotFound(format!(
+                "笔记 {} 不存在或未处于加密态",
+                id
+            )));
+        }
+        self.get_note_inner(&conn, id)
+    }
+
+    /// 更新加密笔记的密文（不改 is_encrypted / placeholder）。
+    /// 编辑保存走 [`Self::update_encrypted_note`]，这里保留给只换密文的场景。
     #[allow(dead_code)]
     pub fn update_encrypted_blob(&self, id: i64, blob: &[u8]) -> Result<(), AppError> {
         let conn = self

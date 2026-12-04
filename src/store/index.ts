@@ -240,6 +240,17 @@ export const EDITOR_RULE_LABELS: Record<EditorRuleLines, string> = {
   grid: "网格",
 };
 
+/** 表格行距（global.css 里 :root[data-editor-table-density] 消费） */
+export type EditorTableDensity = "compact" | "normal" | "loose";
+export const EDITOR_TABLE_DENSITY_LABELS: Record<EditorTableDensity, string> = {
+  compact: "紧凑",
+  normal: "标准",
+  loose: "宽松",
+};
+export function isEditorTableDensity(v: unknown): v is EditorTableDensity {
+  return v === "compact" || v === "normal" || v === "loose";
+}
+
 export const EDITOR_LAYOUT_DEFAULTS = {
   // v4 原型：正文直接写在页面上（不套纸张卡片），文档宽约 740 → 取预设「紧凑 720」
   readingWidth: 720,
@@ -257,6 +268,8 @@ export const EDITOR_LAYOUT_DEFAULTS = {
   guideLine: false,
   /** 表格单元格内容垂直居中（默认顶端对齐） */
   tableVCenter: false,
+  /** 表格行距：紧凑 / 标准 / 宽松 */
+  tableDensity: "normal" as EditorTableDensity,
 };
 
 /**
@@ -473,6 +486,8 @@ interface AppStore {
   editorGuideLine: boolean;
   /** 表格单元格内容垂直居中（持久化，纯显示层不写进 .md） */
   editorTableVCenter: boolean;
+  /** 表格行距（持久化，纯显示层不写进 .md） */
+  editorTableDensity: EditorTableDensity;
   /**
    * 编辑器「高亮」快捷键（accelerator 字符串，如 "CommandOrControl+Shift+H"，持久化）。
    *
@@ -787,6 +802,8 @@ interface AppStore {
   setEditorGuideLine: (on: boolean) => void;
   /** 切换表格内容垂直居中 */
   setEditorTableVCenter: (on: boolean) => void;
+  /** 设置表格行距 */
+  setEditorTableDensity: (d: EditorTableDensity) => void;
   /** 设置编辑器高亮快捷键（accelerator 字符串；传空串 = 禁用高亮快捷键） */
   setEditorHighlightShortcut: (accel: string) => void;
   /** 设置全局界面缩放（自动 clamp 到 [UI_SCALE_MIN, UI_SCALE_MAX]，标记用户已手动设置） */
@@ -1012,6 +1029,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   editorHeadingNumberSkipManual: EDITOR_LAYOUT_DEFAULTS.headingNumberSkipManual,
   editorGuideLine: EDITOR_LAYOUT_DEFAULTS.guideLine,
   editorTableVCenter: EDITOR_LAYOUT_DEFAULTS.tableVCenter,
+  editorTableDensity: EDITOR_LAYOUT_DEFAULTS.tableDensity,
   editorHighlightShortcut: EDITOR_HIGHLIGHT_SHORTCUT_DEFAULT,
   uiScale: UI_SCALE_DEFAULT,
   uiScaleUserSet: false,
@@ -1386,6 +1404,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       editorHeadingNumberSkipManual: EDITOR_LAYOUT_DEFAULTS.headingNumberSkipManual,
       editorGuideLine: EDITOR_LAYOUT_DEFAULTS.guideLine,
       editorTableVCenter: EDITOR_LAYOUT_DEFAULTS.tableVCenter,
+      editorTableDensity: EDITOR_LAYOUT_DEFAULTS.tableDensity,
     }),
   setEditorReadingWidth: (w) => {
     const n = Math.round(Number(w) || 0);
@@ -1410,6 +1429,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     set({ editorHeadingNumberSkipManual: !!on }),
   setEditorGuideLine: (on) => set({ editorGuideLine: !!on }),
   setEditorTableVCenter: (on) => set({ editorTableVCenter: !!on }),
+  setEditorTableDensity: (d) =>
+    set({ editorTableDensity: isEditorTableDensity(d) ? d : "normal" }),
   setEditorHighlightShortcut: (accel) =>
     set({ editorHighlightShortcut: typeof accel === "string" ? accel.trim() : "" }),
   setUiScale: (scale) => {
@@ -1687,6 +1708,7 @@ export function applyEditorLayout(state: {
   editorHeadingNumber: boolean;
   editorGuideLine: boolean;
   editorTableVCenter: boolean;
+  editorTableDensity: EditorTableDensity;
 }) {
   const root = document.documentElement;
   if (state.editorReadingWidth > 0) {
@@ -1703,6 +1725,7 @@ export function applyEditorLayout(state: {
   );
   root.setAttribute("data-editor-guide-line", state.editorGuideLine ? "1" : "0");
   root.setAttribute("data-editor-table-vcenter", state.editorTableVCenter ? "1" : "0");
+  root.setAttribute("data-editor-table-density", state.editorTableDensity);
 }
 
 /**
@@ -1978,6 +2001,10 @@ export async function loadThemeFromStore() {
     if (typeof etv === "boolean") {
       useAppStore.getState().setEditorTableVCenter(etv);
     }
+    const etd = await store.get<string>("editorTableDensity");
+    if (isEditorTableDensity(etd)) {
+      useAppStore.getState().setEditorTableDensity(etd);
+    }
     const ehn = await store.get<boolean>("editorHeadingNumber");
     if (typeof ehn === "boolean") {
       useAppStore.getState().setEditorHeadingNumber(ehn);
@@ -2194,6 +2221,7 @@ function collectPersistPayload(state: AppStore): Record<string, unknown> {
     editorHeadingNumberSkipManual: state.editorHeadingNumberSkipManual,
     editorGuideLine: state.editorGuideLine,
     editorTableVCenter: state.editorTableVCenter,
+    editorTableDensity: state.editorTableDensity,
     editorHighlightShortcut: state.editorHighlightShortcut,
     uiScale: state.uiScale,
     uiScaleUserSet: state.uiScaleUserSet,
@@ -2412,7 +2440,7 @@ useAppStore.subscribe((state) => {
 // 编辑器版面偏好变化时实时同步到 :root（变量 + data 属性），无需刷新
 let _prevLayoutKey = "";
 useAppStore.subscribe((state) => {
-  const key = `${state.editorReadingWidth}|${state.editorPaper}|${state.editorRuleLines}|${state.editorFirstLineIndent}|${state.editorHeadingNumber}|${state.editorGuideLine}|${state.editorTableVCenter}`;
+  const key = `${state.editorReadingWidth}|${state.editorPaper}|${state.editorRuleLines}|${state.editorFirstLineIndent}|${state.editorHeadingNumber}|${state.editorGuideLine}|${state.editorTableVCenter}|${state.editorTableDensity}`;
   if (key !== _prevLayoutKey) {
     _prevLayoutKey = key;
     applyEditorLayout(state);

@@ -238,10 +238,17 @@ pub fn push<R: Runtime, E: Emitter<R>>(
             let local_id = match db.get_note_id_by_stable_uuid(&entry.stable_id)? {
                 Some(id) => id,
                 None => {
-                    result.errors.push(format!(
-                        "tombstone {} 在 manifest 里但本地找不到 stable_uuid",
-                        entry.stable_id
-                    ));
+                    // v74：回收站里永久删除的笔记（本地行已没了，tombstone 来自删除记录）。
+                    // 照样删掉远端正文；没有本地 id 记不了 sync_remote_state，下轮由合并后的
+                    // 远端 manifest（已是 tombstone）判定「双方都已删」跳过，不会重复推
+                    if let Err(e) = backend.delete_note(&entry.remote_path) {
+                        log::warn!(
+                            "[sync_v1] 远端 delete_note {} 失败（视为已删继续）: {}",
+                            entry.remote_path,
+                            e
+                        );
+                    }
+                    result.deleted_remote += 1;
                     continue;
                 }
             };
