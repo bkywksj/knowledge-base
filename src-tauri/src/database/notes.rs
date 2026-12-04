@@ -1950,6 +1950,33 @@ impl Database {
         Ok(())
     }
 
+    /// 可能含「被空行截断的图片标签」的未删除、未加密笔记：(id, content)。
+    /// 给推送前的坏图片标签修复用（services::img_tag_repair）。
+    ///
+    /// 只挑两类，结果集通常是空的，推送时几乎不花时间：
+    /// - 正文带 Office 自动生成的替代文字（Word 导入，alt 里有空行的根源）
+    /// - 正文有被转义的 `&lt;img`（截断后保存过的残片）
+    ///
+    /// 加密笔记的 content 是密文，不碰。
+    pub fn list_notes_with_img_markup(&self) -> Result<Vec<(i64, String)>, AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Custom(e.to_string()))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, content FROM notes
+             WHERE is_deleted = 0 AND is_encrypted = 0
+               AND (instr(content, '&lt;img') > 0
+                    OR (instr(content, '<img') > 0
+                        AND (instr(content, '描述已自动生成') > 0
+                             OR instr(content, 'Description automatically generated') > 0)))",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// 只更新笔记标题（连同 title_normalized，双链匹配 / 查重靠它；全文索引由触发器跟上）。
     ///
     /// 用于"外部 md 源文件的一级标题变了 → 重新打开时同步标题"的场景，不动正文和其它元数据。

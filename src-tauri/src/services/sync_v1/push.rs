@@ -51,6 +51,14 @@ pub fn push<R: Runtime, E: Emitter<R>>(
             message: "刷新附件索引…".into(),
         },
     );
+    // 先把被空行截断的 <img>（Word 导入的旧笔记）修好写回：库里存的是坏标签时，
+    // 本机编辑器能临时修好显示，但同步出去的仍是坏的，旧版手机端就显示空白图片。
+    // 放在附件扫描之前，修好的正文和图片在同一次推送里一起上去。失败仅 warn 不阻塞。
+    match crate::services::img_tag_repair::repair_all_notes(db) {
+        Ok(0) => {}
+        Ok(n) => log::info!("[sync_v1] push 前修复 {} 篇笔记里被截断的图片标签", n),
+        Err(e) => log::warn!("[sync_v1] push 前修复图片标签失败（继续）: {}", e),
+    }
     // 同步前先刷新附件索引：note_attachments 表只在这里（和手动「重建附件索引」）维护，
     // 不刷新的话新加的图片/视频不会进 manifest.attachments → 不会上传到远端。失败仅 warn 不阻塞。
     match super::attachment_scan::scan_all_active_notes(db, data_dir) {

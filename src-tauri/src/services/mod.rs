@@ -46,6 +46,8 @@ pub mod hidden_pin;
 pub mod http_client;
 pub mod image;
 pub mod image_download;
+// 被空行截断的 <img>（Word 自动 alt 带空行）推送前修好写回，旧版客户端同步下来也能显示
+pub mod img_tag_repair;
 pub mod legacy_api_url;
 pub mod model_service;
 pub mod import;
