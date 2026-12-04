@@ -126,6 +126,12 @@ export function filterToStatusArg(filter: SmartFilter): TaskStatus | undefined {
   return 0;
 }
 
+/** 时间段任务（有开始日）与 [from, to] 这几天有交集：开始不晚于 to、截止不早于 from */
+export function spanCovers(t: Task, from: string, to: string): boolean {
+  if (!t.start_date || !t.due_date) return false;
+  return dueDateOnly(t.start_date) <= to && dueDateOnly(t.due_date) >= from;
+}
+
 /** 本地再过滤：基于 URL 的智能筛选，对 taskApi 返回的 Task[] 二次过滤
  *
  * 重要：除 "todo" / "done" / "all" 外，所有维度都强制 status === 0（仅未完成）。
@@ -148,15 +154,19 @@ export function applySmartFilter(
           t.status === 0 && t.due_date && dueDateOnly(t.due_date) < today,
       );
     case "today":
+      // 今天到期的 + 时间段覆盖今天的（上周开始、下周结束的任务，今天也该做；用户反馈）
       return tasks.filter(
         (t) =>
-          t.status === 0 && t.due_date && dueDateOnly(t.due_date) === today,
+          t.status === 0 &&
+          !!t.due_date &&
+          (dueDateOnly(t.due_date) === today || spanCovers(t, today, today)),
       );
     case "week":
+      // 未来 7 天内到期的 + 时间段与未来 7 天有交集的（仍不含今天到期的，那些在「今天」里）
       return tasks.filter((t) => {
         if (t.status !== 0 || !t.due_date) return false;
         const day = dueDateOnly(t.due_date);
-        return day > today && day <= weekEnd;
+        return (day > today && day <= weekEnd) || (day > today && spanCovers(t, today, weekEnd));
       });
     case "no-date":
       return tasks.filter((t) => t.status === 0 && !t.due_date);
@@ -199,7 +209,7 @@ export function filterTitle(filter: SmartFilter): string {
     case "all": return "全部任务";
     case "overdue": return "逾期任务";
     case "today": return "今天的任务";
-    case "week": return "本周到期";
+    case "week": return "本周的任务";
     case "no-date": return "无日期任务";
     case "urgent": return "紧急任务";
     case "normal": return "普通任务";

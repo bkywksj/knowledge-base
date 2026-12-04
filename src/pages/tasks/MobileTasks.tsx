@@ -45,7 +45,7 @@ const FILTER_MENU: { key: SmartFilter; label: string }[] = [
   { key: "todo", label: "全部任务" },
   { key: "overdue", label: "逾期任务" },
   { key: "today", label: "今天的任务" },
-  { key: "week", label: "本周到期" },
+  { key: "week", label: "本周的任务" },
   { key: "no-date", label: "无日期任务" },
   { key: "urgent", label: "紧急任务" },
   { key: "normal", label: "普通任务" },

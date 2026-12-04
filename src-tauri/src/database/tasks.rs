@@ -73,9 +73,15 @@ impl super::Database {
         }
         // 日记页「当天待办」。due_date / completed_at 可能带时分，取前 10 位比日期
         if let Some(day) = query.day.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            let mut cond = "substr(t.due_date, 1, 10) = ? OR substr(t.completed_at, 1, 10) = ?".to_string();
-            binds.push(Box::new(day.to_string()));
-            binds.push(Box::new(day.to_string()));
+            // 时间段任务（有开始日）覆盖这一天且未完成 → 也算「当天待办」：上周开始、下周结束的任务，
+            // 今天的桌面便签 / 日记都该列出来（用户反馈：只显示今天截止的和逾期的）
+            let mut cond = "substr(t.due_date, 1, 10) = ? OR substr(t.completed_at, 1, 10) = ?
+                 OR (t.status = 0 AND t.start_date IS NOT NULL
+                     AND substr(t.start_date, 1, 10) <= ? AND substr(t.due_date, 1, 10) > ?)"
+                .to_string();
+            for _ in 0..4 {
+                binds.push(Box::new(day.to_string()));
+            }
             if query.include_overdue.unwrap_or(false) {
                 cond.push_str(" OR (t.status = 0 AND substr(t.due_date, 1, 10) < ?)");
                 binds.push(Box::new(day.to_string()));
@@ -1491,6 +1497,14 @@ mod tests {
             .unwrap();
         let overdue = db.create_task(task_input("逾期", Some("2026-11-10"), None, None)).unwrap();
         let tomorrow = db.create_task(task_input("明天", Some("2026-11-19"), None, None)).unwrap();
+        // 时间段：上周开始、下周结束 → 今天要列；还没开始的不列
+        let span = db.create_task(task_input("时间段", Some("2026-11-25"), None, None)).unwrap();
+        let not_started = db.create_task(task_input("下周才开始", Some("2026-11-30"), None, None)).unwrap();
+        {
+            let conn = db.conn_lock().unwrap();
+            conn.execute("UPDATE tasks SET start_date = '2026-11-10' WHERE id = ?1", [span]).unwrap();
+            conn.execute("UPDATE tasks SET start_date = '2026-11-23' WHERE id = ?1", [not_started]).unwrap();
+        }
         let done_today = db.create_task(task_input("今天做完的", None, None, None)).unwrap();
         let abandoned = db.create_task(task_input("放弃", Some("2026-11-18"), None, None)).unwrap();
         db.abandon_task(abandoned).unwrap();
@@ -1517,13 +1531,14 @@ mod tests {
             v.sort();
             v
         };
-        let mut expect = vec![due_today, due_today_timed, done_today];
+        let mut expect = vec![due_today, due_today_timed, done_today, span];
         expect.sort();
         assert_eq!(ids(false), expect);
         expect.push(overdue);
         expect.sort();
         assert_eq!(ids(true), expect);
         assert!(!ids(true).contains(&tomorrow));
+        assert!(!ids(true).contains(&not_started));
     }
 
     /// 回归：调度器的"下次唤醒时刻"（peek_next_due_at）与醒来后的实际扫描
