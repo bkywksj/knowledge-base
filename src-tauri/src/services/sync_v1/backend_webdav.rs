@@ -242,6 +242,33 @@ impl SyncBackendImpl for WebdavBackend {
         block_on(self.client.head_exists(&path))
     }
 
+    /// 存在且大小对得上才算已上传。服务器没回 Content-Length 时按存在处理（不比大小），
+    /// 与旧行为一致；大小不符（上传中断残留的半截 / 0 字节文件）→ 返回 false 触发重传覆盖。
+    fn has_complete_attachment(&self, hash: &str, expected_size: u64) -> Result<bool, AppError> {
+        let path = super::backend::cas_path(hash);
+        match block_on(self.client.head_size(&path))? {
+            None => Ok(false),
+            Some(None) => Ok(true),
+            Some(Some(len)) => {
+                if len != expected_size {
+                    log::warn!(
+                        "[sync_v1] 远端附件 {} 大小 {} ≠ 本地 {}，视为不完整，重新上传",
+                        hash,
+                        len,
+                        expected_size
+                    );
+                }
+                Ok(len == expected_size)
+            }
+        }
+    }
+
+    /// 流式上传：边读边传，185MB 视频不必整份读进内存（手机上尤其要紧）
+    fn put_attachment_file(&self, hash: &str, local_path: &std::path::Path) -> Result<(), AppError> {
+        let path = super::backend::cas_path(hash);
+        block_on(self.client.upload_file_at(&path, local_path))
+    }
+
     /// T-S025: 用 PROPFIND Depth:infinity 递归列 attachments/ 下所有附件文件名（即 hash）
     ///
     /// 大多数 WebDAV 服务器（坚果云 / Nextcloud / Cloudreve）支持 infinity；少数（Apache mod_dav

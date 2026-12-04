@@ -56,14 +56,18 @@ export function SyncStatusButton() {
     setSyncing(true);
     let okCount = 0;
     const errs: string[] = [];
+    // 拉 / 推本身没抛异常，但结果里有单项失败（如大视频上传失败、本机附件缺失）。
+    // 以前只看异常，这类情况也提示「同步完成」，用户以为视频已经传上去了。
+    const itemErrs: string[] = [];
     for (const b of enabled) {
       try {
-        const r = await syncV1Api.pull(b.id);
+        let r = await syncV1Api.pull(b.id);
         // 远端要求批量删除被暂停：问一次；不删也照常推送（推送不会把这些笔记删掉）
         if (await confirmHeldDeletions(modal.confirm, r)) {
-          await syncV1Api.pull(b.id, true);
+          r = await syncV1Api.pull(b.id, true);
         }
-        await syncV1Api.push(b.id);
+        const p = await syncV1Api.push(b.id);
+        for (const e of [...r.errors, ...p.errors]) itemErrs.push(`${b.name}: ${e}`);
         okCount++;
       } catch (e) {
         errs.push(`${b.name}: ${e}`);
@@ -71,7 +75,11 @@ export function SyncStatusButton() {
     }
     setSyncing(false);
     await loadBackends();
-    if (errs.length === 0) {
+    if (errs.length === 0 && itemErrs.length > 0) {
+      for (const e of itemErrs) console.warn("[sync] 未同步项：", e);
+      const more = itemErrs.length > 1 ? `（共 ${itemErrs.length} 项）` : "";
+      message.warning(`同步完成，但有内容没同步上去：${itemErrs[0]}${more}`, 8);
+    } else if (errs.length === 0) {
       message.success(`同步完成（${okCount} 个后端）`);
     } else if (okCount > 0) {
       message.warning(`部分成功：成功 ${okCount}，失败 ${errs.length}\n${errs.join("；")}`);

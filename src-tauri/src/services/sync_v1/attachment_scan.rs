@@ -65,6 +65,29 @@ fn re_kb_asset() -> &'static Regex {
     R.get_or_init(|| Regex::new(r#"kb-asset://([^\s"'`)\]>#?]+)"#).unwrap())
 }
 
+/// HTML 属性里带引号的 `kb-asset://` 引用：`src="kb-asset://..."` / `src='kb-asset://...'`。
+///
+/// 为什么单独一条：视频节点（`VideoNode`）把 src 原样写进 `<video src="...">`，**不做
+/// percent-encode**。文件名带空格 / 括号时（Windows 录屏、「视频 (1).mp4」很常见），
+/// [`re_kb_asset`] 遇到空白 / `)` 就截断，得到的是不存在的半截路径 → 视频被静默跳过，
+/// 永远不会上传到网盘，另一端拉下来也是空的。引号内的值边界是明确的，整段取即可。
+///
+/// 捕获组 1 / 2 = 双引号 / 单引号内、剥掉 `kb-asset://` 后的部分。
+fn re_kb_asset_quoted() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r#"=\s*(?:"kb-asset://([^"<>]+)"|'kb-asset://([^'<>]+)')"#).unwrap()
+    })
+}
+
+/// 去掉 URL 里的 `#fragment` / `?query`（不属于文件路径）
+fn strip_fragment_query(s: &str) -> &str {
+    match s.find(['#', '?']) {
+        Some(i) => &s[..i],
+        None => s,
+    }
+}
+
 /// 已知本地资产路径前缀（含 dev 前缀变体）
 ///
 /// ⚠️ 必须与 `services::asset_path::KNOWN_ASSET_SEGMENTS` 保持同步。
@@ -154,8 +177,27 @@ pub fn extract_local_refs(content: &str) -> Vec<String> {
     // `kb-asset://<rel>` 引用 —— 放最前面，因为这是实际最常见的形式：前端给所有图片/视频/资产的 src
     // 都改写成 `kb-asset://...`，多见于 `<img src="kb-asset://...">` / `<video src="kb-asset://...">`
     // HTML 标签（被 tiptap-markdown 原样存进 .md）。捕获组 1 已是剥掉 `kb-asset://` 后的相对路径。
+    //
+    // 先扫带引号的属性值（能完整拿到含空格 / 括号的文件名），记下它们占的区间；
+    // 再扫裸的 kb-asset://（markdown 链接等），落在这些区间里的跳过，免得再收一个截断的假路径。
+    let mut quoted_spans: Vec<(usize, usize)> = Vec::new();
+    for cap in re_kb_asset_quoted().captures_iter(content) {
+        if let Some(p) = cap.get(1).or_else(|| cap.get(2)) {
+            quoted_spans.push((p.start(), p.end()));
+            let decoded = url_decode(strip_fragment_query(p.as_str()));
+            if looks_like_local_asset(&decoded) && seen.insert(decoded.clone()) {
+                out.push(decoded);
+            }
+        }
+    }
     for cap in re_kb_asset().captures_iter(content) {
         if let Some(p) = cap.get(1) {
+            if quoted_spans
+                .iter()
+                .any(|(s, e)| p.start() >= *s && p.start() <= *e)
+            {
+                continue;
+            }
             let decoded = url_decode(p.as_str());
             if looks_like_local_asset(&decoded) && seen.insert(decoded.clone()) {
                 out.push(decoded);
@@ -208,33 +250,56 @@ pub struct ScannedRef {
     pub mime: Option<String>,
 }
 
-/// 按相对路径计算 hash + size + mime；文件不存在/读失败返回 None
-fn try_resolve(data_dir: &Path, rel: &str) -> Option<ScannedRef> {
+/// 按相对路径计算 hash + size + mime。
+///
+/// 文件不存在 / 读失败 / 0 字节 → `Err(原因)`，调用方跳过该引用。
+/// 0 字节也算失败：上传一个空文件只会让对端拿到「播不了的空视频」，不如明确报出来。
+///
+/// 按块流式算 hash，不把整个文件读进内存：几百 MB 的视频在手机上整份 `fs::read`
+/// 内存峰值太高。
+fn try_resolve(data_dir: &Path, rel: &str) -> Result<ScannedRef, String> {
     let abs: PathBuf = data_dir.join(rel);
-    let bytes = match std::fs::read(&abs) {
-        Ok(b) => b,
+    let (sha, size) = match sha256_hex_file(&abs) {
+        Ok(v) => v,
         Err(e) => {
             log::warn!("[attachment-scan] 读取失败 {} ({}), 跳过", abs.display(), e);
-            return None;
+            return Err(if e.kind() == std::io::ErrorKind::NotFound {
+                "不存在".to_string()
+            } else {
+                format!("读取失败（{}）", e)
+            });
         }
     };
-    let size = bytes.len() as i64;
-    let sha = sha256_hex_bytes(&bytes);
+    if size == 0 {
+        log::warn!("[attachment-scan] 文件为空 {}, 跳过", abs.display());
+        return Err("是空文件（0 字节）".to_string());
+    }
     let mime = mime_from_ext(rel);
-    Some(ScannedRef {
+    Ok(ScannedRef {
         local_rel_path: rel.to_string(),
         sha256_hex: sha,
-        size,
+        size: size as i64,
         mime,
     })
 }
 
-/// 对原始字节算 sha256 hex（services::hash::sha256_hex 是对 &str 的；这里要原始字节）
-fn sha256_hex_bytes(bytes: &[u8]) -> String {
+/// 流式计算文件 sha256 hex + 字节数（与对整份字节算出的 hash 完全一致）
+fn sha256_hex_file(path: &Path) -> std::io::Result<(String, u64)> {
     use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
     let mut h = Sha256::new();
-    h.update(bytes);
-    format!("{:x}", h.finalize())
+    let mut buf = vec![0u8; 1024 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        total += n as u64;
+    }
+    Ok((format!("{:x}", h.finalize()), total))
 }
 
 /// 简易扩展名 → MIME 推断（只覆盖项目常见类型）
@@ -276,18 +341,49 @@ pub fn scan_note(
     note_id: i64,
     content: &str,
 ) -> Result<usize, AppError> {
+    scan_note_inner(db, data_dir, note_id, content).map(|(count, _)| count)
+}
+
+/// 同 [`scan_note`]，另外返回「引用了但本机拿不到的附件」清单：`(相对路径, 原因)`。
+fn scan_note_inner(
+    db: &Database,
+    data_dir: &Path,
+    note_id: i64,
+    content: &str,
+) -> Result<(usize, Vec<(String, String)>), AppError> {
     let refs = extract_local_refs(content);
     // 先把文件 IO + hash 全做完（**不持锁**），再一次性写库。
     // 逐条 upsert 会在全库扫描时产生近万次 Mutex 加解锁，与主线程上的同步 Command
     // 争锁 → 扫描期间点笔记转圈。见 `Database::upsert_attachment_refs_batch` 的文档。
-    let resolved: Vec<(String, String, i64, Option<String>)> = refs
-        .into_iter()
-        .filter_map(|rel| try_resolve(data_dir, &rel))
-        .map(|s| (s.local_rel_path, s.sha256_hex, s.size, s.mime))
-        .collect();
+    let mut resolved: Vec<(String, String, i64, Option<String>)> = Vec::with_capacity(refs.len());
+    let mut missing: Vec<(String, String)> = Vec::new();
+    for rel in refs {
+        match try_resolve(data_dir, &rel) {
+            Ok(s) => resolved.push((s.local_rel_path, s.sha256_hex, s.size, s.mime)),
+            Err(reason) => missing.push((rel, reason)),
+        }
+    }
     let count = db.upsert_attachment_refs_batch(note_id, &resolved)?;
     let _ = sha256_hex; // 防止 import 未使用警告（保留接口对齐）
-    Ok(count)
+    Ok((count, missing))
+}
+
+/// 一条「笔记引用了但本机拿不到」的附件（push 时放进 errors 提示用户）
+#[derive(Debug, Clone)]
+pub struct MissingRef {
+    pub note_title: String,
+    pub rel_path: String,
+    /// 「不存在」/「是空文件（0 字节）」/「读取失败（…）」
+    pub reason: String,
+}
+
+/// 增量扫描结果
+#[derive(Debug, Default)]
+pub struct ScanReport {
+    /// 成功 upsert 的引用数
+    pub refs: usize,
+    /// 本轮重扫的笔记里，引用了但本机拿不到的附件
+    pub missing: Vec<MissingRef>,
 }
 
 /// 全库扫描：遍历所有活跃笔记（is_deleted=0），对每条调 scan_note。
@@ -298,19 +394,30 @@ pub fn scan_note(
 ///
 /// `force_full=true` 时退化为全库扫，给设置页"重建附件索引"按钮用（用户能强制重建）。
 pub fn scan_all_active_notes(db: &Database, data_dir: &Path) -> Result<usize, AppError> {
+    scan_active_notes_inner(db, data_dir, false).map(|r| r.refs)
+}
+
+/// 同 [`scan_all_active_notes`]（增量），并带回「引用了但本机拿不到的附件」清单。
+///
+/// 只报本轮重扫到的笔记（即刚改过的）：笔记一改就报一次，不会因为老笔记里早就失效的图片
+/// 每次同步都报错。
+pub fn scan_all_active_notes_report(
+    db: &Database,
+    data_dir: &Path,
+) -> Result<ScanReport, AppError> {
     scan_active_notes_inner(db, data_dir, false)
 }
 
 /// 强制全库重扫（清空 `attachment_scan_at` 后重扫）。给"重建附件索引"按钮用。
 pub fn scan_all_active_notes_force(db: &Database, data_dir: &Path) -> Result<usize, AppError> {
-    scan_active_notes_inner(db, data_dir, true)
+    scan_active_notes_inner(db, data_dir, true).map(|r| r.refs)
 }
 
 fn scan_active_notes_inner(
     db: &Database,
     data_dir: &Path,
     force_full: bool,
-) -> Result<usize, AppError> {
+) -> Result<ScanReport, AppError> {
     // 选 id：增量模式只挑 scan 标记落后于 updated_at 的；force_full 拿全量
     let note_ids: Vec<i64> = {
         let conn = db.conn_lock()?;
@@ -339,7 +446,7 @@ fn scan_active_notes_inner(
     };
 
     if note_ids.is_empty() {
-        return Ok(0);
+        return Ok(ScanReport::default());
     }
     log::debug!(
         "[attachment-scan] {} 条笔记待扫描（force_full={}）",
@@ -347,22 +454,40 @@ fn scan_active_notes_inner(
         force_full
     );
 
-    let mut total = 0usize;
+    let mut report = ScanReport::default();
     for id in note_ids {
         // 单独 lock 读 content + updated_at；scan_note 内部会再 lock 写 upsert
-        let row: Option<(String, String)> = {
+        let row: Option<(String, String, String, Option<String>)> = {
             let conn = db.conn_lock()?;
             conn.query_row(
-                "SELECT content, updated_at FROM notes WHERE id = ?1 AND is_deleted = 0",
+                "SELECT content, updated_at, title, attachment_scan_at FROM notes
+                 WHERE id = ?1 AND is_deleted = 0",
                 [id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
             )
             .ok()
         };
-        if let Some((content, updated_at)) = row {
-            match scan_note(db, data_dir, id, &content) {
-                Ok(n) => {
-                    total += n;
+        if let Some((content, updated_at, title, scan_at)) = row {
+            // 只对「自上次扫描后真的改过」的笔记报缺失；带转义路径、每次都会被重扫的老笔记
+            // （ESCAPED_ASSET_REF_SQL）不重复报，免得每次同步都拿同一条旧问题吵用户
+            let changed = scan_at.as_deref() != Some(updated_at.as_str());
+            match scan_note_inner(db, data_dir, id, &content) {
+                Ok((n, missing)) => {
+                    report.refs += n;
+                    for (rel_path, reason) in missing.into_iter().filter(|_| changed) {
+                        report.missing.push(MissingRef {
+                            note_title: title.clone(),
+                            rel_path,
+                            reason,
+                        });
+                    }
                     // 标记本笔记已扫描到 updated_at 这个时刻；下次 update_note 把
                     // updated_at 推到更新值时，scan_at < updated_at 自动重新进入扫描集
                     if let Err(e) = mark_scanned(db, id, &updated_at) {
@@ -373,7 +498,7 @@ fn scan_active_notes_inner(
             }
         }
     }
-    Ok(total)
+    Ok(report)
 }
 
 /// 把笔记的 `attachment_scan_at` 标记到 `scanned_to`（一般是该笔记当前的 `updated_at`）。
@@ -460,6 +585,91 @@ mod tests {
         assert!(refs.contains(&"kb_assets/images/1/photo.png".to_string()), "got {:?}", refs);
         assert!(refs.contains(&"kb_assets/videos/3/clip.mp4".to_string()), "got {:?}", refs);
         assert_eq!(refs.len(), 2, "外链 iframe 不该被抓; got {:?}", refs);
+    }
+
+    /// 客户反馈：185MB 视频显示同步成功但网盘没有。视频节点 src 不做 percent-encode，
+    /// 文件名含空格 / 括号时旧正则只拿到半截路径 → 视频永远不上传。
+    #[test]
+    fn extract_video_with_spaces_and_parens_in_quoted_src() {
+        let s = r#"<video src="kb-asset://kb_assets/videos/5/录屏 2026-12-04 (2).mp4" controls="true" data-video-id="ab12cd34"></video>
+<video src='kb-asset://kb_assets/videos/5/Screen Recording.mov' controls></video>"#;
+        let refs = extract_local_refs(s);
+        assert_eq!(
+            refs,
+            vec![
+                "kb_assets/videos/5/录屏 2026-12-04 (2).mp4".to_string(),
+                "kb_assets/videos/5/Screen Recording.mov".to_string(),
+            ],
+            "不应再收截断的假路径"
+        );
+    }
+
+    #[test]
+    fn quoted_src_strips_fragment_and_decodes() {
+        let s = r#"<img src="kb-asset://kb_assets/images/1/a%20b.png#w=300">"#;
+        assert_eq!(extract_local_refs(s), vec!["kb_assets/images/1/a b.png".to_string()]);
+    }
+
+    /// 端到端：含空格的视频能进索引；引用了但不存在 / 0 字节的会进 missing 清单
+    #[test]
+    fn scan_report_lists_missing_and_empty_files() {
+        let tmp = std::env::temp_dir().join(format!("kb-attach-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let dir = tmp.join("kb_assets").join("videos").join("9");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("录屏 (1).mp4"), b"MP4DATA").unwrap();
+        std::fs::write(dir.join("empty.mp4"), b"").unwrap();
+
+        let db = Database::init(":memory:").unwrap();
+        let content = r#"<video src="kb-asset://kb_assets/videos/9/录屏 (1).mp4"></video>
+<video src="kb-asset://kb_assets/videos/9/empty.mp4"></video>
+<video src="kb-asset://kb_assets/videos/9/gone.mp4"></video>"#;
+        let n = db
+            .create_note(&crate::models::NoteInput {
+                title: "视频笔记".into(),
+                content: content.into(),
+                folder_id: None,
+            })
+            .unwrap();
+
+        let report = scan_all_active_notes_report(&db, &tmp).unwrap();
+        assert_eq!(report.refs, 1);
+        let refs = db.list_attachments_for_note(n.id).unwrap();
+        assert_eq!(refs[0].local_rel_path, "kb_assets/videos/9/录屏 (1).mp4");
+        assert_eq!(refs[0].size, 7);
+        let mut missing: Vec<(String, String)> = report
+            .missing
+            .iter()
+            .map(|m| (m.rel_path.clone(), m.reason.clone()))
+            .collect();
+        missing.sort();
+        assert_eq!(missing.len(), 2, "got {:?}", missing);
+        assert_eq!(missing[0].0, "kb_assets/videos/9/empty.mp4");
+        assert!(missing[0].1.contains("0 字节"));
+        assert_eq!(missing[1], ("kb_assets/videos/9/gone.mp4".into(), "不存在".into()));
+        assert!(report.missing.iter().all(|m| m.note_title == "视频笔记"));
+
+        // 笔记没动就不再重复报
+        let again = scan_all_active_notes_report(&db, &tmp).unwrap();
+        assert!(again.missing.is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn streaming_hash_matches_whole_buffer_hash() {
+        let tmp = std::env::temp_dir().join(format!("kb-attach-hash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        // 跨越多个 1MB 块的数据
+        let data: Vec<u8> = (0..(2 * 1024 * 1024 + 123)).map(|i| (i % 251) as u8).collect();
+        let p = tmp.join("big.bin");
+        std::fs::write(&p, &data).unwrap();
+        let (h, n) = sha256_hex_file(&p).unwrap();
+        use sha2::{Digest, Sha256};
+        assert_eq!(h, format!("{:x}", Sha256::digest(&data)));
+        assert_eq!(n, data.len() as u64);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

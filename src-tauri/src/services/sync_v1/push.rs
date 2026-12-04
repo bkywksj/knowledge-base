@@ -61,8 +61,18 @@ pub fn push<R: Runtime, E: Emitter<R>>(
     }
     // 同步前先刷新附件索引：note_attachments 表只在这里（和手动「重建附件索引」）维护，
     // 不刷新的话新加的图片/视频不会进 manifest.attachments → 不会上传到远端。失败仅 warn 不阻塞。
-    match super::attachment_scan::scan_all_active_notes(db, data_dir) {
-        Ok(n) => log::info!("[sync_v1] push 前刷新附件索引：{} 条引用", n),
+    match super::attachment_scan::scan_all_active_notes_report(db, data_dir) {
+        Ok(report) => {
+            log::info!("[sync_v1] push 前刷新附件索引：{} 条引用", report.refs);
+            // 笔记引用了本机不存在 / 为空的附件：以前只在日志里 warn 一句就跳过，推送照样报成功，
+            // 用户以为视频已经同步上去了。放进 errors，让界面明确提示「这个附件没传上去」。
+            for m in report.missing {
+                result.errors.push(format!(
+                    "笔记「{}」引用的附件在本机{}，没有上传：{}",
+                    m.note_title, m.reason, m.rel_path
+                ));
+            }
+        }
         Err(e) => log::warn!(
             "[sync_v1] push 前刷新附件索引失败（继续，本次可能漏传新附件）: {}",
             e
@@ -468,16 +478,21 @@ pub fn push<R: Runtime, E: Emitter<R>>(
             },
         );
 
-        // has 判定：远端已有 → 跳过；失败 → 记错继续
-        match backend.has_attachment(&att.sha256_hex) {
+        // has 判定：远端已有**完整**文件（大小对得上）→ 跳过；失败 → 记错继续。
+        // 只判存在不够：上传中断残留的半截文件会被当成「已上传」永远跳过。
+        let expected_size = att.size.max(0) as u64;
+        match backend.has_complete_attachment(&att.sha256_hex, expected_size) {
             Ok(true) => {
                 result.attachments_skipped += 1;
                 continue;
             }
             Ok(false) => {}
             Err(e) => {
+                // 检查失败也要把它剔出 manifest：否则对端以为远端有这个附件，拉下来是空的
+                failed_attachment_hashes.insert(att.sha256_hex.clone());
                 result.errors.push(format!(
-                    "has_attachment 检查失败 {}: {}",
+                    "附件 {}（{}）检查远端失败: {}",
+                    att.local_rel_path,
                     short_hash(&att.sha256_hex),
                     e
                 ));
@@ -485,28 +500,28 @@ pub fn push<R: Runtime, E: Emitter<R>>(
             }
         }
 
-        // 读本地文件
+        // 本地文件还在吗（扫描后到现在可能被删）
         let abs = data_dir.join(&att.local_rel_path);
-        let bytes = match std::fs::read(&abs) {
-            Ok(b) => b,
-            Err(e) => {
-                result.errors.push(format!(
-                    "读取本地附件 {} 失败: {}",
-                    att.local_rel_path, e
-                ));
-                continue;
-            }
-        };
+        if let Err(e) = std::fs::metadata(&abs) {
+            failed_attachment_hashes.insert(att.sha256_hex.clone());
+            result.errors.push(format!(
+                "读取本地附件 {} 失败: {}",
+                att.local_rel_path, e
+            ));
+            continue;
+        }
 
-        // 上传
-        match backend.put_attachment(&att.sha256_hex, &bytes) {
+        // 上传：走文件流式上传（WebDAV 边读边传），大视频不整份进内存
+        match backend.put_attachment_file(&att.sha256_hex, &abs) {
             Ok(_) => result.attachments_uploaded += 1,
             Err(e) => {
                 // Critical 修复：附件没落到远端 → 记下 hash，写 manifest 时剔除该附件项
                 failed_attachment_hashes.insert(att.sha256_hex.clone());
                 result.errors.push(format!(
-                    "上传附件 {} 失败: {}",
+                    "上传附件 {}（{}，{} MB）失败: {}",
+                    att.local_rel_path,
                     short_hash(&att.sha256_hex),
+                    att.size / 1024 / 1024,
                     e
                 ));
             }

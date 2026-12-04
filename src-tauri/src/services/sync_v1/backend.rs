@@ -138,6 +138,23 @@ pub trait SyncBackendImpl {
     /// 不传输数据的探测方式。
     fn has_attachment(&self, hash: &str) -> Result<bool, AppError>;
 
+    /// 远端是否已有该 hash 的**完整**附件：存在且（能拿到大小时）大小等于 `expected_size`。
+    ///
+    /// push 用它代替 [`has_attachment`]：远端残留上传中断留下的半截 / 0 字节文件时，
+    /// 只判存在会永远跳过重传，另一端拉下来的就是播不了的空视频。
+    /// 默认实现退化为只判存在（拿不到大小的 backend 不受影响）。
+    fn has_complete_attachment(&self, hash: &str, expected_size: u64) -> Result<bool, AppError> {
+        let _ = expected_size;
+        self.has_attachment(hash)
+    }
+
+    /// 从本地文件上传附件。默认实现读进内存再走 [`put_attachment`]；
+    /// 支持流式上传的 backend（WebDAV）覆盖它，大视频不必整份进内存。
+    fn put_attachment_file(&self, hash: &str, local_path: &std::path::Path) -> Result<(), AppError> {
+        let bytes = std::fs::read(local_path)?;
+        self.put_attachment(hash, &bytes)
+    }
+
     /// T-S025：列出远端 `attachments/` 目录下所有附件文件名（即 hash）
     ///
     /// 用于 GC：远端有但 manifest 没引用的 hash = 孤儿。

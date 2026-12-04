@@ -22,6 +22,7 @@ use reqwest::{Client, ClientBuilder, Proxy, Url};
 static SHARED: OnceLock<Client> = OnceLock::new();
 static SHARED_NO_PROXY: OnceLock<Client> = OnceLock::new();
 static SHARED_WEBDAV: OnceLock<Client> = OnceLock::new();
+static SHARED_WEBDAV_UPLOAD: OnceLock<Client> = OnceLock::new();
 static SHARED_GUARDED: OnceLock<Client> = OnceLock::new();
 
 /// 受控抓取（剪藏 / 外链图片）的连接超时。对方无响应时早点失败，别吊住用户。
@@ -33,9 +34,12 @@ const WEBDAV_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// WebDAV "两次读之间"的空闲超时（每收到一段响应体就重置）。
 ///
-/// 用 `read_timeout` 而非整请求 `timeout`：附件上传/下载可能是几十 MB、本身耗时很长，
+/// 用 `read_timeout` 而非整请求 `timeout`：附件下载可能是几十 MB、本身耗时很长，
 /// 用总时长会误杀正常的大文件传输；而 `read_timeout` 只在"连接卡死、长时间一个字节都不动"
 /// 时才触发 → 既能识别死连接，又不打断"慢但活着"的大文件传输。移动端弱网必备。
+///
+/// ⚠️ 只对**下载**成立：等响应头的阶段包含整个上传过程，大文件上传要用
+/// [`shared_webdav_upload`]，否则超过 60s 的上传一律超时。
 const WEBDAV_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Ollama 流式响应"两次读之间"的空闲超时。
@@ -72,6 +76,29 @@ pub fn shared_webdav() -> &'static Client {
             .build()
             .unwrap_or_else(|_| Client::new())
     })
+}
+
+/// WebDAV **大文件上传**专用 Client：只有连接超时，**没有** `read_timeout`。
+///
+/// 为什么不能用 [`shared_webdav`]：reqwest 0.12 的 `read_timeout` 从请求发出就开始计时，
+/// 到收到响应头才重置（见 reqwest `PendingRequest::poll`）—— 上传请求体的整段时间都算在里面。
+/// 60s 内传不完的文件（185MB 视频要上行 3MB/s 以上才传得完）必然报「超时」。
+/// 调用方按文件大小给每个请求设总超时（`RequestBuilder::timeout`），再靠 TCP keepalive
+/// 识别断掉的连接，不会永久挂起。
+pub fn shared_webdav_upload() -> &'static Client {
+    SHARED_WEBDAV_UPLOAD.get_or_init(|| {
+        with_system_proxy(Client::builder())
+            .connect_timeout(WEBDAV_CONNECT_TIMEOUT)
+            .tcp_keepalive(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| Client::new())
+    })
+}
+
+/// 大文件上传的整请求超时：2 分钟基础 + 按 32KB/s 的保底速度算传输时间。
+/// 185MB ≈ 1 小时 40 分；只用来兜底「连接死了但没报错」的情况，正常慢网不会误杀。
+pub fn webdav_upload_timeout(len: u64) -> Duration {
+    Duration::from_secs(120 + len / (32 * 1024))
 }
 
 /// 受控抓取专用 Client：**禁用自动重定向**。

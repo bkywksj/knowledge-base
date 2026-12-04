@@ -16,7 +16,13 @@ use tokio_util::io::ReaderStream;
 use crate::error::AppError;
 // 网络错误统一用 describe_error 展开 source 链（含 os error / 证书 / 超时等底层原因），
 // 别直接 format!("{}", e) —— 那只剩一句 "error sending request"，排查无从下手
-use crate::services::http_client::describe_error;
+use crate::services::http_client::{self, describe_error};
+
+/// PUT 用的 Client。不能用带 60s `read_timeout` 的 `shared_webdav`：reqwest 把「上传请求体 + 等响应头」
+/// 整段算进 read_timeout，超过 60s 的上传（大视频）必定超时失败。
+fn upload_client() -> &'static Client {
+    http_client::shared_webdav_upload()
+}
 
 /// WebDAV 客户端
 ///
@@ -95,11 +101,12 @@ impl WebDavClient {
         let stream = ReaderStream::new(file);
         let body = reqwest::Body::wrap_stream(stream);
 
-        let mut req = self
-            .client
+        // PUT 一律走上传专用 Client（无 read_timeout，见 `shared_webdav_upload`），按大小给总超时
+        let mut req = upload_client()
             .put(self.file_url(filename))
             .headers(self.headers())
-            .header(CONTENT_TYPE, "application/octet-stream");
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .timeout(http_client::webdav_upload_timeout(content_length.unwrap_or(0)));
         if let Some(len) = content_length {
             req = req.header(CONTENT_LENGTH, len);
         }
@@ -111,6 +118,19 @@ impl WebDavClient {
             .map_err(|e| AppError::Custom(format!("上传失败: {}", describe_error(&e))))?;
 
         Self::check_put_status(resp).await
+    }
+
+    /// 流式上传本地文件到指定相对路径（父目录不存在时先 MKCOL）。
+    ///
+    /// 给大附件（视频等）用：`upload_bytes` 要求整份读进内存，185MB 的视频在手机上
+    /// 就是几百 MB 内存峰值；这里边读边传，内存占用与文件大小无关。
+    pub async fn upload_file_at(&self, path: &str, local_path: &Path) -> Result<(), AppError> {
+        if let Some(parent) = path.rsplit_once('/').map(|(p, _)| p) {
+            if !parent.is_empty() {
+                self.ensure_dir(parent).await?;
+            }
+        }
+        self.upload_file(path, local_path).await
     }
 
     /// 统一处理 PUT 响应状态
@@ -207,11 +227,11 @@ impl WebDavClient {
     /// 用于 `batch_put_notes`：一次性把目录 MKCOL 好后，逐条 PUT 不再重复 MKCOL，
     /// 请求数砍一半 —— 少触发服务器（nginx）的 `limit_req` 限流（限流时 nginx 返回 503）。
     pub async fn put_into_existing_dir(&self, path: &str, bytes: Vec<u8>) -> Result<(), AppError> {
-        let resp = self
-            .client
+        let resp = upload_client()
             .put(self.file_url(path))
             .headers(self.headers())
             .header(CONTENT_TYPE, "application/octet-stream")
+            .timeout(http_client::webdav_upload_timeout(bytes.len() as u64))
             .header(CONTENT_LENGTH, bytes.len() as u64)
             .body(bytes)
             .send()
@@ -401,6 +421,48 @@ impl WebDavClient {
         )))
     }
 
+    /// HEAD 探测远端文件并取大小：`Ok(None)` = 不存在；`Ok(Some(None))` = 存在但服务器没给
+    /// Content-Length；`Ok(Some(Some(n)))` = 存在且大小为 n。
+    ///
+    /// 用于附件「已存在」判定：之前只看存在与否，远端若残留一个上传中断留下的半截 / 0 字节文件，
+    /// 本机会永远认为「已上传」而跳过，另一端拉下来就是播不了的空视频。
+    pub async fn head_size(&self, path: &str) -> Result<Option<Option<u64>>, AppError> {
+        let resp = self
+            .client
+            .head(self.file_url(path))
+            .headers(self.headers())
+            .send()
+            .await
+            .map_err(|e| AppError::Custom(format!("HEAD 探测失败: {}", describe_error(&e))))?;
+        let status = resp.status();
+        if status.is_success() {
+            // HEAD 响应没有 body，reqwest 的 content_length() 会给 0，必须直接读响应头
+            let len = resp
+                .headers()
+                .get(CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok());
+            return Ok(Some(len));
+        }
+        if status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(AppError::Custom("认证失败，请检查用户名/密码".into()));
+        }
+        if status == StatusCode::METHOD_NOT_ALLOWED {
+            log::debug!("[webdav] HEAD 不被支持（405），降级 GET 探测 {}", path);
+            return Ok(self
+                .download_bytes_optional(path)
+                .await?
+                .map(|b| Some(b.len() as u64)));
+        }
+        Err(AppError::Custom(format!(
+            "HEAD 探测失败，服务器返回 {}",
+            status
+        )))
+    }
+
     /// 列出目录下的文件名（PROPFIND Depth:1，用正则抽取 <d:href>）
     /// 返回的是基础文件名（不含路径），按字母序
     pub async fn list_files(&self) -> Result<Vec<String>, AppError> {
@@ -551,5 +613,100 @@ impl WebDavClient {
         hrefs.sort();
         hrefs.dedup();
         Ok(hrefs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// 起一个「慢慢收」的 PUT 服务：读完请求头后按 64KB / 100ms 的速度读完请求体，再回 201。
+    /// 模拟上行带宽有限时的大文件上传：服务器要等整段请求体收完才回响应头。
+    async fn spawn_slow_put_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    // 读到请求头结束
+                    let header_end = loop {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break p + 4;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(0);
+                    let mut got = buf.len() - header_end;
+                    let mut chunk = vec![0u8; 64 * 1024];
+                    while got < len {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        got += n;
+                    }
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n")
+                        .await;
+                });
+            }
+        });
+        format!("http://{}", addr)
+    }
+
+    /// 复现客户问题的根因：带 read_timeout 的 Client 把「上传请求体」的时间也算进超时，
+    /// 服务器收得慢（≈ 上行带宽不够）时上传必然超时失败。
+    #[tokio::test]
+    async fn read_timeout_client_fails_on_slow_upload() {
+        let base = spawn_slow_put_server().await;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .read_timeout(Duration::from_millis(500))
+            .build()
+            .unwrap();
+        let body = vec![7u8; 1024 * 1024]; // 1MB，服务器约 1.6s 才收完
+        let err = client
+            .put(format!("{}/x.bin", base))
+            .header(CONTENT_LENGTH, body.len() as u64)
+            .body(body)
+            .send()
+            .await
+            .expect_err("带 read_timeout 的上传应超时");
+        assert!(err.is_timeout(), "应是超时错误: {err:?}");
+    }
+
+    /// 修复后：WebDAV PUT 走无 read_timeout 的上传 Client，慢速上传能正常完成
+    #[tokio::test]
+    async fn webdav_put_survives_slow_upload() {
+        let base = spawn_slow_put_server().await;
+        let client = WebDavClient::new(&base, "u", "p");
+        client
+            .put_into_existing_dir("attachments/aa/bb/hash", vec![7u8; 1024 * 1024])
+            .await
+            .expect("慢速上传不应超时");
+
+        // 流式上传本地文件也一样
+        let dir = std::env::temp_dir().join(format!("kb-webdav-slow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("v.mp4");
+        std::fs::write(&f, vec![1u8; 1024 * 1024]).unwrap();
+        client.upload_file("attachments/cc/dd/hash2", &f).await.expect("流式上传不应超时");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

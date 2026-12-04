@@ -225,7 +225,23 @@ async fn run_backend_sync(app: &AppHandle, backend_id: i64) {
                 r.errors.len()
             );
             record_success(backend_id);
-            emit_result(app, backend_id, true, None, encrypted_skipped);
+            if r.errors.is_empty() {
+                emit_result(app, backend_id, true, None, encrypted_skipped);
+            } else {
+                // 连接没问题（不计入失败退避），但有内容没传上去（如大视频上传失败 / 本机文件缺失）：
+                // 以前照样报成功，用户以为都同步了。报成失败并带上首条原因，前端会弹提示。
+                emit_result(
+                    app,
+                    backend_id,
+                    false,
+                    Some(format!(
+                        "{} 项内容没有同步上去，首条：{}",
+                        r.errors.len(),
+                        r.errors[0]
+                    )),
+                    encrypted_skipped,
+                );
+            }
         }
         Err(e) => {
             let failures = record_failure(backend_id);
