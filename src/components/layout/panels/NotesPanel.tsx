@@ -64,7 +64,7 @@ import { useTabsStore } from "@/store/tabs";
 import { aiChatApi, folderApi, importApi, noteApi, searchApi, trashApi } from "@/lib/api";
 import { showExternalMdIntroOnce } from "@/lib/externalMdIntro";
 import { FOLDER_SORT_OPTIONS, sortFolderLevel, type FolderSortMode } from "@/lib/folderSort";
-import { resolveOpenMdMode } from "@/lib/openMdChoice";
+import { notifyNoteSourceSynced, resolveOpenMdMode } from "@/lib/openMdChoice";
 import { ScratchFilesModal } from "@/components/notes/ScratchFilesModal";
 import {
   ExportFolderModal,
@@ -902,6 +902,8 @@ export function NotesPanel() {
       const result = await importApi.openMarkdownFile(path, mode === "scratch");
       if (result.wasSynced) {
         message.info({ content: "已根据最新 md 文件同步笔记内容", key });
+        // 同 AppLayout：已开着的编辑器要重新加载正文
+        notifyNoteSourceSynced(result.noteId);
       } else {
         message.destroy(key);
       }

@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { importApi } from "@/lib/api";
 import { showExternalMdIntroOnce } from "@/lib/externalMdIntro";
-import { resolveOpenMdMode } from "@/lib/openMdChoice";
+import { notifyNoteSourceSynced, resolveOpenMdMode } from "@/lib/openMdChoice";
 import { useAppStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -417,6 +417,8 @@ export function AppLayout() {
         const result = await importApi.openMarkdownFile(path, mode === "scratch");
         if (result.wasSynced) {
           message.info({ content: "已根据最新 md 文件同步笔记内容", key });
+          // 这条笔记可能已开在编辑器里：让它重新加载，否则提示同步了、界面还是旧正文
+          notifyNoteSourceSynced(result.noteId);
         } else {
           message.destroy(key);
         }

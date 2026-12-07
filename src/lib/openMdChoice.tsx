@@ -26,6 +26,20 @@ import { Modal } from "antd";
 
 const PREF_KEY = "open_md_mode";
 
+/**
+ * 重新打开外部 .md 时后端把文件最新内容同步进了笔记（wasSynced=true）后广播的窗口事件，detail = 笔记 id。
+ *
+ * 为什么需要：这条笔记往往已经开在编辑器里（同一路由 navigate 不会重挂，notesRefreshTick 也只刷标题），
+ * 不通知的话会弹「已根据最新 md 文件同步笔记内容」，编辑器里却还是旧正文（用户反馈「提示变了、实际没变」）；
+ * 接着一保存，还会用旧正文把刚同步进来的外部修改悄悄覆盖掉。
+ */
+export const NOTE_SOURCE_SYNCED_EVENT = "kb:note-source-synced";
+
+/** 通知已打开的编辑器：这条笔记的正文刚按原 .md 文件同步过，需要重新加载 */
+export function notifyNoteSourceSynced(noteId: number) {
+  window.dispatchEvent(new CustomEvent<number>(NOTE_SOURCE_SYNCED_EVENT, { detail: noteId }));
+}
+
 /** 打开方式：进知识库 / 临时编辑 */
 export type OpenMdMode = "library" | "scratch";
 

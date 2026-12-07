@@ -1358,6 +1358,29 @@ mod tests {
         assert_eq!(title_to_sync("新", Some("# 旧\n"), "# 新\n", "doc", true), None);
     }
 
+    /// 用户反馈：临时编辑打开 md → 在应用里改完保存（写回原文件）→ 再打开，提示「已根据最新 md 文件同步」，
+    /// 其实文件只被我们自己写过
+    #[tokio::test]
+    async fn 临时编辑改完写回_再打开不判为外部改过() {
+        let (dir, db, md) = single_md_fixture("scratch_wb");
+        let md_str = md.to_str().unwrap();
+        let opened = ImportService::import_single_markdown(&db, md_str, &dir, true).await.unwrap();
+        // 等到下一秒再改，保证写回后的 mtime 与首次打开时不同（mtime 只到秒级）
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let (_, body) = db
+            .find_active_note_by_source_path(&std::fs::canonicalize(&md).unwrap().to_string_lossy())
+            .unwrap()
+            .unwrap();
+        db.update_note_content(opened.note_id, &format!("{}\n应用里加的一行\n", body)).unwrap();
+        crate::services::source_writeback::WriteBackService::write_back(&db, opened.note_id, false).unwrap();
+
+        let again = ImportService::import_single_markdown(&db, md_str, &dir, true).await.unwrap();
+        assert!(!again.was_synced, "文件只被本应用写回过，不该判为外部改过");
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn 打开后写回_图片链接还原成原文写法() {
         let (dir, db, md) = single_md_fixture("writeback");

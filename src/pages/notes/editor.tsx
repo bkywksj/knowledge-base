@@ -37,6 +37,7 @@ import { useCollapseOnWrap } from "@/hooks/useCollapseOnWrap";
 import { useTabsStore } from "@/store/tabs";
 import { noteApi, tagApi, folderApi, linkApi, exportApi, sourceFileApi, vaultApi, sourceWritebackApi } from "@/lib/api";
 import { printHtmlAsPdf } from "@/lib/exportPdf";
+import { NOTE_SOURCE_SYNCED_EVENT } from "@/lib/openMdChoice";
 import {
   printEditorContent,
   copyEditorContentForWord,
@@ -1238,6 +1239,63 @@ function DesktopNoteEditorPage() {
       unlisten?.();
     };
   }, [noteId, notification, setTabDirty, clearDraft]);
+
+  // 重新打开原 .md 时后端已把文件最新内容同步进库（见 NOTE_SOURCE_SYNCED_EVENT 注释）：
+  // 这篇正开着就重新加载正文。有未保存修改时不硬覆盖，让用户决定。
+  useEffect(() => {
+    if (!noteId) return;
+    let cancelled = false;
+    const reload = async () => {
+      try {
+        const raw = await noteApi.get(noteId);
+        const fresh = await withPlainContent(raw);
+        if (cancelled) return;
+        if (!fresh) {
+          setNote(raw);
+          setEncLocked(true);
+          return;
+        }
+        setNote(fresh);
+        setTitle(fresh.title);
+        setContent(fresh.content);
+        setDirty(false);
+        setTabDirty(noteId, false);
+        clearDraft(noteId);
+      } catch {
+        // 拉失败就不动 buffer
+      }
+    };
+    const onSynced = (e: Event) => {
+      if ((e as CustomEvent<number>).detail !== noteId) return;
+      if (dirtyRef.current) {
+        notification.warning({
+          key: `note-source-synced-${noteId}`,
+          message: "原 md 文件已有新内容",
+          description: "已按原文件更新这篇笔记。当前有未保存修改——加载新内容会丢弃这些修改；直接保存则会用当前内容覆盖原文件。",
+          btn: (
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => {
+                notification.destroy(`note-source-synced-${noteId}`);
+                void reload();
+              }}
+            >
+              加载新内容
+            </Button>
+          ),
+          duration: 0,
+        });
+      } else {
+        void reload();
+      }
+    };
+    window.addEventListener(NOTE_SOURCE_SYNCED_EVENT, onSynced);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(NOTE_SOURCE_SYNCED_EVENT, onSynced);
+    };
+  }, [noteId, notification, setTabDirty, clearDraft, withPlainContent]);
   // 用 ref 镜像最新 title / note，避免把它们写进 effect deps 触发循环
   const titleRef = useRef(title);
   useEffect(() => { titleRef.current = title; }, [title]);
