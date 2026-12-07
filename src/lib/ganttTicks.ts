@@ -106,6 +106,87 @@ function spansMonthStart(d: Date, spanDays: number): boolean {
   return false;
 }
 
+// ───────────────────────── 时间范围 ─────────────────────────
+//
+// 背景（三国科技反馈「日期起止，想看到今天太难了，一直往右边拉才可以看到」）：
+// 旧实现只按任务日期算范围（最早开始 -3 天 ~ 最晚截止 +7 天），完全不考虑今天，
+// 只要有一个半年前的任务，打开时就停在半年前，今天要拖几千像素才找得到；
+// 任务都在过去时今天甚至不在范围内，红线都不画。
+// 现在范围 = 任务跨度 ∪ [今天 - 7, 今天 + 14]，今天一定在时间轴上。
+
+/** 今天之前至少留几天（看最近刚结束的任务） */
+export const TODAY_PAD_BEFORE = 7;
+/** 今天之后至少留几天（看接下来两周的安排） */
+export const TODAY_PAD_AFTER = 14;
+/** 任务最早日期之前留几天 */
+const TASK_PAD_BEFORE = 3;
+/** 任务最晚日期之后留几天 */
+const TASK_PAD_AFTER = 7;
+
+/** 任务在时间轴上的跨度（毫秒，当天 0 点）；只有一端时另一端传 null */
+export interface GanttSpan {
+  start: number | null;
+  end: number | null;
+}
+
+export interface GanttRange {
+  rangeStart: Date;
+  rangeEnd: Date;
+  days: number;
+}
+
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+/**
+ * 计算时间轴范围：任务跨度（前 3 后 7 天 buffer）与「今天前 7 天 ~ 后 14 天」取并集。
+ *
+ * @param spans 每个任务的开始/截止（没有任务时只返回今天附近三周）
+ * @param now   当前时间（测试注入用）
+ */
+export function computeGanttRange(spans: GanttSpan[], now: Date = new Date()): GanttRange {
+  const today = startOfDay(now);
+  let min = addDays(today, -TODAY_PAD_BEFORE).getTime();
+  let max = addDays(today, TODAY_PAD_AFTER).getTime();
+  for (const s of spans) {
+    const left = s.start ?? s.end;
+    const right = s.end ?? s.start;
+    if (left != null) min = Math.min(min, addDays(new Date(left), -TASK_PAD_BEFORE).getTime());
+    if (right != null) max = Math.max(max, addDays(new Date(right), TASK_PAD_AFTER).getTime());
+  }
+  const rangeStart = startOfDay(new Date(min));
+  const rangeEnd = startOfDay(new Date(max));
+  // round 而不是 floor：跨夏令时那天只有 23/25 小时
+  const days = Math.max(1, Math.round((rangeEnd.getTime() - rangeStart.getTime()) / DAY_MS));
+  return { rangeStart, rangeEnd, days };
+}
+
+/** 该刻度格是否包含今天（表头高亮用；按周时今天落在这 7 天内即算） */
+export function tickContainsToday(tick: GanttTick, now: Date = new Date()): boolean {
+  const today = startOfDay(now).getTime();
+  const start = startOfDay(tick.date).getTime();
+  const end = addDays(startOfDay(tick.date), tick.spanDays).getTime();
+  return today >= start && today < end;
+}
+
+/**
+ * 「滚到今天」时容器的 scrollLeft：让今天落在时间区域左侧约 1/3 处，
+ * 既能看到接下来的安排，也能看到刚过去的几天。
+ *
+ * @param todayOffset   今天相对时间轴起点的像素（todayOffsetPx 的结果）
+ * @param viewportWidth 滚动容器可见宽度（含左侧任务列）
+ * @param labelWidth    左侧固定任务列宽度（被它挡住的部分不算可见时间区域）
+ */
+export function todayScrollLeft(
+  todayOffset: number,
+  viewportWidth: number,
+  labelWidth: number,
+): number {
+  const timelineVisible = Math.max(0, viewportWidth - labelWidth);
+  return Math.max(0, Math.round(todayOffset - timelineVisible / 3));
+}
+
 /** 今天相对起点的像素偏移；不在范围内返回 null */
 export function todayOffsetPx(
   rangeStart: Date,

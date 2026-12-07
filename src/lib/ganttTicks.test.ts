@@ -1,9 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
   buildGanttTicks,
+  computeGanttRange,
   pxPerDayFor,
+  tickContainsToday,
   tickSpanFor,
   todayOffsetPx,
+  todayScrollLeft,
 } from "./ganttTicks";
 
 /** 用户截图里的真实范围：2026-07-03 — 2026-10-30（约 119 天） */
@@ -124,5 +127,72 @@ describe("todayOffsetPx", () => {
   it("当天带时分也按 0 点算，不出现小数偏移", () => {
     const now = new Date(2026, 6, 6, 15, 42, 7);
     expect(todayOffsetPx(START, new Date(2026, 6, 30), 22, now)).toBe(3 * 22);
+  });
+});
+
+const ms = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime();
+
+describe("computeGanttRange：时间轴始终包含今天（三国科技反馈）", () => {
+  const NOW = new Date(2026, 11, 5, 10, 50); // 2026-12-05 10:50
+
+  it("没有任务：今天前 7 天 ~ 后 14 天", () => {
+    const r = computeGanttRange([], NOW);
+    expect(r.rangeStart).toEqual(new Date(2026, 10, 28));
+    expect(r.rangeEnd).toEqual(new Date(2026, 11, 19));
+    expect(r.days).toBe(21);
+  });
+
+  it("任务全在过去（截图里 5–6 月）：终点仍延伸到今天之后，今天线能画出来", () => {
+    const r = computeGanttRange(
+      [
+        { start: ms(2026, 5, 13), end: ms(2026, 5, 20) },
+        { start: null, end: ms(2026, 6, 20) },
+      ],
+      NOW,
+    );
+    expect(r.rangeStart).toEqual(new Date(2026, 4, 10)); // 5/13 - 3
+    expect(r.rangeEnd).toEqual(new Date(2026, 11, 19)); // 今天 + 14
+    expect(todayOffsetPx(r.rangeStart, r.rangeEnd, 22, NOW)).not.toBeNull();
+  });
+
+  it("任务跨度超出今天窗口时，前 3 后 7 天 buffer", () => {
+    const r = computeGanttRange([{ start: ms(2026, 11, 1), end: ms(2027, 2, 1) }], NOW);
+    expect(r.rangeStart).toEqual(new Date(2026, 9, 29));
+    expect(r.rangeEnd).toEqual(new Date(2027, 1, 8));
+  });
+
+  it("只有开始日或只有截止日都算进范围", () => {
+    const r = computeGanttRange(
+      [
+        { start: ms(2027, 1, 10), end: null },
+        { start: null, end: ms(2026, 10, 1) },
+      ],
+      NOW,
+    );
+    expect(r.rangeStart).toEqual(new Date(2026, 8, 28));
+    expect(r.rangeEnd).toEqual(new Date(2027, 0, 17));
+  });
+});
+
+describe("tickContainsToday", () => {
+  const NOW = new Date(2026, 11, 5, 23, 59);
+  it("按天：只有当天那格", () => {
+    const ticks = buildGanttTicks(new Date(2026, 11, 3), 5, "day");
+    expect(ticks.map((t) => tickContainsToday(t, NOW))).toEqual([false, false, true, false, false]);
+  });
+  it("按周：今天所在的那一周", () => {
+    const ticks = buildGanttTicks(new Date(2026, 10, 28), 21, "week");
+    // 11/28–12/4、12/5–12/11、12/12–12/18：今天 12/5 在第二格
+    expect(ticks.map((t) => tickContainsToday(t, NOW))).toEqual([false, true, false]);
+  });
+});
+
+describe("todayScrollLeft", () => {
+  it("今天落在可见时间区域左侧 1/3 处", () => {
+    // 视口 1140，左列 240 → 时间区域 900，1/3 = 300
+    expect(todayScrollLeft(4000, 1140, 240)).toBe(3700);
+  });
+  it("今天靠近起点时不出现负数", () => {
+    expect(todayScrollLeft(100, 1140, 240)).toBe(0);
   });
 });
