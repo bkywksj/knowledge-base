@@ -121,6 +121,16 @@ fn extract_md_paths_from_args<I: IntoIterator<Item = String>>(args: I) -> Vec<St
         .collect()
 }
 
+/// macOS 冷启动时「双击 / 打开方式」带来的 md 路径的早期暂存。
+///
+/// macOS 在 applicationDidFinishLaunching **之前**就投递 application:openURLs:，
+/// tao 收到后立刻派发 RunEvent::Opened（不排队），此时 Tauri 还没跑 setup，
+/// AppState 尚未 manage —— try_state 拿到 None，路径若不先存在这里就直接丢了，
+/// 表现为「双击 md 只打开知识库主界面」。setup 建好 AppState 后会把这里的值搬进
+/// pending_open_md_path，前端挂载后照常 take_pending_open_md_path 取走。
+#[cfg(target_os = "macos")]
+static EARLY_OPENED_MD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// 在 Tauri 主进程内启动一份 in-memory MCP server (kb-core)，返回 client 端。
 ///
 /// 架构：
@@ -1050,6 +1060,19 @@ pub fn run() {
                 }
             }
 
+            // macOS 冷启动：Opened 事件早于 setup 到达时暂存在 EARLY_OPENED_MD，这里搬进 pending
+            #[cfg(target_os = "macos")]
+            if let Some(md_path) = EARLY_OPENED_MD
+                .lock()
+                .ok()
+                .and_then(|mut g| g.take())
+            {
+                log::info!("[launch] macOS 冷启动 Opened 带入 md: {}", md_path);
+                if let Ok(mut guard) = state.pending_open_md_path.lock() {
+                    *guard = Some(md_path);
+                }
+            }
+
             app.manage(state);
 
             // 启动期清理 .sync-tmp-* 孤儿（上次崩溃 / kill 可能残留 VACUUM 副本 / push-zip / pull-zip）
@@ -1881,10 +1904,14 @@ pub fn run() {
                         log::info!("[launch] macOS Opened 事件带入 md: {}", first);
                         // 冷启动：Opened 先于前端 mount，靠 pending 让前端挂载后取走；
                         // 热启动：前端已在监听，靠事件即时打开（前端收到事件时会顺手清掉 pending）。
+                        // 注意：冷启动时 Opened 会早于 setup，AppState 还没 manage，
+                        // 此时先存进 EARLY_OPENED_MD，由 setup 搬进 pending（否则路径直接丢失）。
                         if let Some(state) = handle.try_state::<AppState>() {
                             if let Ok(mut guard) = state.pending_open_md_path.lock() {
                                 *guard = Some(first.clone());
                             }
+                        } else if let Ok(mut guard) = EARLY_OPENED_MD.lock() {
+                            *guard = Some(first.clone());
                         }
                         for p in &paths {
                             let _ = handle.emit("open-md-file", p.clone());
