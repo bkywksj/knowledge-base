@@ -3381,6 +3381,7 @@ dependencies = [
  "clap",
  "kb-core",
  "rmcp",
+ "serde_json",
  "tokio",
 ]
 

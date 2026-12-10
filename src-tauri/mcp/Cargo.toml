@@ -15,7 +15,9 @@ path = "src/main.rs"
 kb-core = { path = "../kb-core" }
 # rmcp 这边只需要 stdio transport + ServiceExt trait（server feature 间接通过 kb-core 拉到了）
 rmcp = { version = "1.5", features = ["server", "transport-io"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util"] }
+# 混合工具面（surface.rs）拼元工具 schema / 解析 invoke 入参；版本跟 kb-core 一致
+serde_json = "1"
 # 错误处理：sidecar 是顶层应用，用 anyhow 比 thiserror 更省事
 anyhow = "1"
 # 命令行参数解析

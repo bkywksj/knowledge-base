@@ -15,7 +15,16 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use kb_core::{discovery, CliQuery, KbDb, KbServer};
-use rmcp::{transport::stdio, ServiceExt};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, Content, ListToolsResult, PaginatedRequestParams, ServerInfo,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
+use serde_json::Value;
+
+mod stdio_compat;
+mod surface;
+use surface::ToolSurface;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -98,6 +107,78 @@ fn resolve_db_path(explicit: Option<&Path>) -> Result<PathBuf> {
     Ok(PathBuf::from(discovery::read(&file)?.db_path))
 }
 
+/// stdio 对外的 server：包一层 KbServer，只在混合工具面时改 tools/list、instructions 与三个元工具（见 surface.rs）。
+/// 平铺模式下三个方法都原样转给 KbServer，行为与改动前一致。kb-core 不动：主应用也在用它。
+#[derive(Clone)]
+struct KbMcp {
+    inner: KbServer,
+    surface: ToolSurface,
+    writable: bool,
+}
+
+impl ServerHandler for KbMcp {
+    fn get_info(&self) -> ServerInfo {
+        let mut info = self.inner.get_info();
+        if self.surface == ToolSurface::Hybrid {
+            info.instructions = Some(surface::hybrid_instructions(self.writable));
+        }
+        info
+    }
+
+    async fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let mut res = self.inner.list_tools(request, context).await?;
+        if self.surface == ToolSurface::Hybrid {
+            res.tools = surface::hybrid_tools(std::mem::take(&mut res.tools));
+        }
+        Ok(res)
+    }
+
+    async fn call_tool(
+        &self,
+        mut request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if self.surface != ToolSurface::Hybrid || !surface::is_meta_tool(&request.name) {
+            return self.inner.call_tool(request, context).await;
+        }
+        // 工具表取自 KbServer 本身：已按用户的白名单裁剪，裁掉的搜不到也调不到
+        let all = self.inner.list_tools(None, context.clone()).await?.tools;
+        let err = |msg: String| Ok(CallToolResult::error(vec![Content::text(msg)]));
+        let args = request.arguments.take().unwrap_or_default();
+        match request.name.as_ref() {
+            surface::SEARCH_TOOL => {
+                let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+                let limit = args.get("limit").and_then(Value::as_u64);
+                Ok(CallToolResult::success(vec![Content::text(surface::search(&all, query, limit))]))
+            }
+            surface::DESCRIBE_TOOL => {
+                let name = args.get("name").and_then(Value::as_str).unwrap_or("");
+                match surface::describe(&all, name) {
+                    Some(def) => Ok(CallToolResult::success(vec![Content::text(
+                        serde_json::to_string_pretty(&def).unwrap_or_default(),
+                    )])),
+                    None => err(format!("没有名为「{name}」的知识库能力，先用 {} 按关键词搜", surface::SEARCH_TOOL)),
+                }
+            }
+            _ => match surface::parse_invoke(&args) {
+                Ok((name, arguments)) => {
+                    if !all.iter().any(|t| t.name == name) {
+                        return err(format!("没有名为「{name}」的知识库能力，先用 {} 按关键词搜", surface::SEARCH_TOOL));
+                    }
+                    request.name = name.into();
+                    request.arguments = Some(arguments);
+                    self.inner.call_tool(request, context).await
+                }
+                Err(msg) => err(msg),
+            },
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // clap 自己处理 --help / --version（写 stdout 后 exit），先解析再打日志
@@ -153,12 +234,15 @@ async fn main() -> Result<()> {
         allowed
     };
 
+    let tool_surface = ToolSurface::from_env();
+
     // 关键：日志走 stderr，stdout 是 JSON-RPC 通道，绝对不能污染
     eprintln!(
-        "[kb-mcp] starting v{}, db = {}, mode = {}",
+        "[kb-mcp] starting v{}, db = {}, mode = {}, surface = {}",
         env!("CARGO_PKG_VERSION"),
         db_path.display(),
-        if writable { "READ-WRITE" } else { "READ-ONLY" }
+        if writable { "READ-WRITE" } else { "READ-ONLY" },
+        tool_surface.as_str()
     );
 
     let db = KbDb::open(&db_path, writable)?;
@@ -168,11 +252,16 @@ async fn main() -> Result<()> {
     if let Some(ref k) = keep {
         eprintln!("[kb-mcp] tool whitelist active: keep {} tools (+ping)", k.len());
     }
-    let server = KbServer::new_filtered(db, writable, keep);
+    let server = KbMcp {
+        inner: KbServer::new_filtered(db, writable, keep),
+        surface: tool_surface,
+        writable,
+    };
 
-    // serve(stdio()) 接管 stdin/stdout，按 JSON-RPC 帧收发
+    // 接管 stdin/stdout，按 JSON-RPC 帧收发。不直接用 rmcp 的 stdio()：反重力等新客户端握手前先发
+    // server/discover，rmcp 1.x 会直接断开（见 stdio_compat）
     let service = server
-        .serve(stdio())
+        .serve(stdio_compat::stdio())
         .await
         .with_context(|| "rmcp serve(stdio) 启动失败")?;
 
