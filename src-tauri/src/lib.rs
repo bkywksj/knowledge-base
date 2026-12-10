@@ -1767,6 +1767,9 @@ pub fn run() {
             commands::tasks::snooze_task_reminder,
             commands::tasks::complete_task_occurrence,
             commands::tasks::search_tasks,
+            // 笔记任务：汇总笔记里的 - [ ]，勾选写回
+            commands::note_tasks::list_note_tasks,
+            commands::note_tasks::toggle_note_task,
             // 待办桌面便签（仅桌面端）
             #[cfg(desktop)]
             commands::task_widget::task_widget_list,
@@ -1782,6 +1785,8 @@ pub fn run() {
             commands::task_widget::task_widget_close,
             #[cfg(desktop)]
             commands::task_widget::task_widget_toggle_all,
+            #[cfg(desktop)]
+            commands::task_widget::task_widget_set_dock_busy,
             // 全局快捷键（仅桌面端；移动端无此概念）
             #[cfg(desktop)]
             commands::shortcut::list_shortcut_bindings,

@@ -26,6 +26,8 @@ pub mod lan_sync;
 // 移动端"检查更新"（桌面端用 tauri-plugin-updater，不需要这个）
 #[cfg(mobile)]
 pub mod mobile_update;
+// 笔记任务：汇总笔记里的 - [ ] 到待办，勾选写回
+pub mod note_tasks;
 pub mod notes;
 #[cfg(desktop)]
 pub mod ocr;

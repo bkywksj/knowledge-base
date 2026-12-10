@@ -75,6 +75,8 @@ pub mod lan_discovery;
 pub mod android_jni;
 pub mod note;
 pub mod note_excerpt;
+// 笔记任务：汇总笔记里的 Markdown 任务框，勾选写回笔记和外部 md
+pub mod note_tasks;
 #[cfg(desktop)]
 pub mod ocr;
 // macOS 零二进制 OCR（Apple Vision FFI）；仅 macOS 编译
@@ -114,6 +116,9 @@ pub mod task_attachment;
 // 待办桌面便签：多窗口仅桌面端
 #[cfg(desktop)]
 pub mod task_widget;
+// 便签置顶时贴边自动隐藏（后台轮询光标），仅桌面端
+#[cfg(desktop)]
+pub mod task_widget_dock;
 pub mod tasks;
 pub mod template;
 pub mod trash;

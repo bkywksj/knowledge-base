@@ -6,6 +6,7 @@
 use tauri::State;
 
 use crate::services::task_widget::{self, TaskWidget, TaskWidgetPatch};
+use crate::services::task_widget_dock;
 use crate::state::AppState;
 
 #[tauri::command(async)]
@@ -49,7 +50,15 @@ pub fn task_widget_save_bounds(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
+    // 贴边缩在屏幕外时存展开位置：否则重启后按屏幕外坐标纠偏，便签会被挑回主屏右上角
+    let (x, y) = task_widget_dock::shown_pos_if_hidden(id).unwrap_or((x, y));
     task_widget::save_bounds(&state.data_dir, id, x, y, width, height).map_err(|e| e.to_string())
+}
+
+/// 便签里正在输入 / 开着设置面板：这期间贴边不自动收起
+#[tauri::command(async)]
+pub fn task_widget_set_dock_busy(id: i64, busy: bool) {
+    task_widget_dock::set_busy(id, busy);
 }
 
 #[tauri::command(async)]

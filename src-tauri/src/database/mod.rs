@@ -16,6 +16,8 @@ pub mod fusion;
 pub mod links;
 pub mod mcp_servers;
 pub mod note_attachments;
+// 「笔记任务」：找正文含 Markdown 任务框的笔记
+pub mod note_tasks;
 pub mod notes;
 pub mod prompt;
 pub mod push;
