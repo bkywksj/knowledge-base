@@ -39,6 +39,7 @@ import { targetFromFolderParam } from "@/lib/newNoteTarget";
 import { UpdateBadge } from "@/components/ui/UpdateBadge";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { UpdateModal } from "@/components/ui/UpdateModal";
+import { WhatsNewModal } from "@/components/ui/WhatsNewModal";
 import { UpdateReadyStrip } from "@/components/ui/UpdateReadyStrip";
 import { AttachmentPreviewModal } from "@/components/preview/AttachmentPreviewModal";
 import { AiImportRequestHost } from "@/components/ai/AiImportRequestHost";
@@ -1021,6 +1022,8 @@ export function AppLayout() {
       />
       {/* 状态直接取自全局更新状态（useUpdater），不用逐个传 */}
       <UpdateModal />
+      {/* 更新后首次打开弹一次「新功能」 */}
+      <WhatsNewModal />
       <AttachmentPreviewModal />
       <AiImportRequestHost />
       <AsrToggleController />

@@ -1,0 +1,98 @@
+/**
+ * 更新后首次打开时的「新功能」提示。
+ *
+ * 起因（QQ 群反馈 2026-12-09）：有用户更新时直接点了重启，没看更新摘要，
+ * 完全不知道待办里已经有「贴到桌面」，还来提需求要这个功能。
+ *
+ * 规则：
+ * - 记下「上次看过新功能的版本」（localStorage），当前版本比它新时，
+ *   把这之间所有版本的条目合起来弹一次；看过就记成当前版本，不再弹
+ * - 从没记过（第一次装，或从没有这个机制的旧版升上来）：只弹当前版本自己的条目
+ * - 发版时在 WHATS_NEW 顶部加一条即可；没加条目的版本什么都不弹
+ */
+
+export interface WhatsNewItem {
+  title: string;
+  desc: string;
+  /** 「去看看」跳转的路由；不填则不显示按钮 */
+  path?: string;
+  /** 只在桌面端有的功能（手机上不显示） */
+  desktopOnly?: boolean;
+}
+
+export interface WhatsNewEntry {
+  /** 引入这些功能的版本（发版号 ≥ 它的都算包含） */
+  version: string;
+  items: WhatsNewItem[];
+}
+
+/** 新的在前 */
+export const WHATS_NEW: WhatsNewEntry[] = [
+  {
+    version: "3.8.0",
+    items: [
+      {
+        title: "桌面便签：置顶时贴边自动隐藏",
+        desc: "在待办页右上角点「贴到桌面」把列表贴成便签，层级选「置顶」后拖到屏幕左 / 右 / 上边缘，鼠标移开就缩进去，碰一下边缘再滑出来，随手记待办不用切回桌面。",
+        path: "/tasks",
+        desktopOnly: true,
+      },
+      {
+        title: "笔记任务：自动汇总笔记里的 - [ ]",
+        desc: "所有笔记里以「- [ ]」开头的行会自动出现在 待办 → 笔记任务 里。在这里勾选会同步改原笔记，关联了外部 md 文件的也会写回文件。",
+        path: "/tasks?filter=notes",
+      },
+    ],
+  },
+];
+
+export const WHATS_NEW_STORAGE_KEY = "kb.whatsNew.lastSeenVersion";
+
+/** 比较 x.y.z 版本号；忽略 -beta 之类后缀。a > b 返回正数 */
+export function compareVersion(a: string, b: string): number {
+  const parse = (v: string) =>
+    v
+      .replace(/^v/i, "")
+      .split(/[-+]/)[0]
+      .split(".")
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * 这次该弹哪些条目。
+ * @param current 当前应用版本
+ * @param lastSeen 上次看过的版本；null = 从没记过
+ * @param isMobile 手机上去掉 desktopOnly 的条目
+ */
+export function pendingWhatsNew(
+  current: string,
+  lastSeen: string | null,
+  isMobile = false,
+  entries: WhatsNewEntry[] = WHATS_NEW,
+): WhatsNewItem[] {
+  const inRange = (v: string) =>
+    compareVersion(v, current) <= 0 &&
+    (lastSeen == null
+      ? // 没记录：只认「当前版本线」的最新一条，避免新装用户看到一长串历史
+        v === newestUpTo(current, entries)
+      : compareVersion(v, lastSeen) > 0);
+  return entries
+    .filter((e) => inRange(e.version))
+    .flatMap((e) => e.items)
+    .filter((it) => !(isMobile && it.desktopOnly));
+}
+
+/** 不超过 current 的最新一条条目的版本号 */
+function newestUpTo(current: string, entries: WhatsNewEntry[]): string | undefined {
+  return entries
+    .map((e) => e.version)
+    .filter((v) => compareVersion(v, current) <= 0)
+    .sort((a, b) => compareVersion(b, a))[0];
+}
