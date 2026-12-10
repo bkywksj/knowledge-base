@@ -1564,8 +1564,18 @@ function TaskRow({
 
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { MobileTasks } from "./MobileTasks";
+import { NoteTasksView } from "@/components/tasks/NoteTasksView";
 
 export default function TasksPage() {
   const isMobile = useIsMobile();
+  const [searchParams] = useSearchParams();
+  // 「笔记任务」数据来自笔记正文、不是待办表，和列表 / 看板 / 日历那套筛选视图无关，单独一页
+  if (searchParams.get("filter") === "notes") {
+    return (
+      <div className="w-full h-full flex flex-col min-h-0" style={{ padding: "14px 16px 8px" }}>
+        <NoteTasksView />
+      </div>
+    );
+  }
   return isMobile ? <MobileTasks /> : <DesktopTasksPage />;
 }

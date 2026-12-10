@@ -21,8 +21,10 @@ import {
   Edit3,
   Trash2,
   FolderPlus,
+  NotebookPen,
 } from "lucide-react";
-import { taskApi, taskCategoryApi } from "@/lib/api";
+import { listen } from "@tauri-apps/api/event";
+import { noteTaskApi, taskApi, taskCategoryApi } from "@/lib/api";
 import { useAppStore } from "@/store";
 import type { Task, TaskStats, TaskCategory } from "@/types";
 import { TaskCategoryManageModal } from "@/components/tasks/TaskCategoryManageModal";
@@ -63,6 +65,7 @@ type FilterKey =
   | "low"
   | "recurring"
   | "linked"
+  | "notes"
   | "done"
   | "abandoned";
 
@@ -116,6 +119,7 @@ function deriveCounts(todoTasks: Task[]): Record<FilterKey, number> {
     low,
     recurring,
     linked,
+    notes: 0, // 笔记任务单独查（来自笔记正文，不在待办表里）
     done: 0, // 由 stats 覆盖
     // 已放弃不显计数（SmartRow 不传 count），这里占位满足 Record<FilterKey, number>
     abandoned: 0,
@@ -138,6 +142,31 @@ export function TasksPanel() {
 
   const [todoTasks, setTodoTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats | null>(null);
+  /** 笔记里未完成的 - [ ] 数；笔记保存（note:updated）后防抖重算 */
+  const [noteTaskCount, setNoteTaskCount] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    let unlisten: (() => void) | undefined;
+    const refresh = () => {
+      noteTaskApi
+        .list(false)
+        .then((l) => !cancelled && setNoteTaskCount(l.length))
+        .catch(() => {});
+    };
+    refresh();
+    listen("note:updated", () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 1500);
+    })
+      .then((fn) => (cancelled ? fn() : (unlisten = fn)))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      unlisten?.();
+    };
+  }, [taskStatsTick]);
   const [categories, setCategories] = useState<TaskCategory[]>([]);
   const [manageOpen, setManageOpen] = useState(false);
   /** 折叠的父分类（存 localStorage：切页面回来保持用户的折叠习惯） */
@@ -210,8 +239,9 @@ export function TasksPanel() {
   const counts = useMemo(() => {
     const c = deriveCounts(todoTasks);
     c.done = stats?.totalDone ?? 0;
+    c.notes = noteTaskCount;
     return c;
-  }, [todoTasks, stats]);
+  }, [todoTasks, stats, noteTaskCount]);
 
   function goTo(f: FilterKey) {
     if (f === "todo") {
@@ -469,6 +499,14 @@ export function TasksPanel() {
           label="有关联"
           count={counts.linked}
           onClick={() => goTo("linked")}
+          token={token}
+        />
+        <SmartRow
+          active={currentFilter === "notes"}
+          icon={<NotebookPen size={14} />}
+          label="笔记任务"
+          count={counts.notes}
+          onClick={() => goTo("notes")}
           token={token}
         />
 

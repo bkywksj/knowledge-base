@@ -6,6 +6,8 @@ import {
   isEnabled as autostartIsEnabled,
 } from "@tauri-apps/plugin-autostart";
 import type {
+  NoteTask,
+  NoteTaskToggleResult,
   TaskWidget,
   TaskWidgetPatch,
   TaskWidgetView,
@@ -1715,6 +1717,24 @@ export const taskWidgetApi = {
   close: (id: number) => invoke<void>("task_widget_close", { id }),
   /** 显示 / 收起全部便签；返回操作后是否显示着 */
   toggleAll: () => invoke<boolean>("task_widget_toggle_all"),
+  /** 正在输入 / 开着设置面板时告诉 Rust，贴边状态下先别自动收起 */
+  setDockBusy: (id: number, busy: boolean) => invoke<void>("task_widget_set_dock_busy", { id, busy }),
+};
+
+/**
+ * 笔记任务 API：汇总所有笔记里的 `- [ ]` / `- [x]`（不建表，每次现扫笔记正文）。
+ * 勾选会改笔记正文那一行并写回关联的外部 .md。
+ */
+export const noteTaskApi = {
+  list: (includeDone: boolean) => invoke<NoteTask[]>("list_note_tasks", { includeDone }),
+  /** line + text 双重定位；笔记在别处改过导致对不上时会报错，刷新后重试 */
+  toggle: (t: Pick<NoteTask, "note_id" | "line" | "text">, checked: boolean) =>
+    invoke<NoteTaskToggleResult>("toggle_note_task", {
+      noteId: t.note_id,
+      line: t.line,
+      text: t.text,
+      checked,
+    }),
 };
 
 /** 待办分类 API（一级扁平分类） */

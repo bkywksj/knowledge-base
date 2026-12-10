@@ -45,7 +45,7 @@ export const WIDGET_COLOR_OPTIONS: { value: TaskWidgetColor; label: string }[] =
 ];
 
 export const WIDGET_LAYER_OPTIONS: { value: TaskWidgetLayer; label: string; hint: string }[] = [
-  { value: "top", label: "置顶", hint: "盖在所有窗口上面" },
+  { value: "top", label: "置顶", hint: "盖在所有窗口上面；拖到屏幕边缘会自动贴边隐藏" },
   { value: "normal", label: "普通", hint: "和其它窗口一样，会被挡住" },
   { value: "bottom", label: "贴桌面", hint: "永远在其它窗口下面，回到桌面才看得到" },
 ];

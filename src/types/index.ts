@@ -1629,6 +1629,28 @@ export interface TaskQuery {
   include_overdue?: boolean;
 }
 
+// ─── 笔记任务 ─────────────────────────────────
+
+/** 笔记正文里的一条 Markdown 任务（Rust services::note_tasks::NoteTask） */
+export interface NoteTask {
+  note_id: number;
+  note_title: string;
+  folder_id: number | null;
+  is_daily: boolean;
+  note_updated_at: string;
+  /** 0 起的行号；勾选时和 text 一起回传做双重定位 */
+  line: number;
+  checked: boolean;
+  text: string;
+  /** 缩进层级，子任务用 */
+  depth: number;
+}
+
+export interface NoteTaskToggleResult {
+  /** 外部 .md 写回结果；null = 笔记没关联外部文件 */
+  writeback: WriteBackResult | null;
+}
+
 // ─── 待办桌面便签 ─────────────────────────────
 
 /** 便签显示哪些待办：今天（含逾期）/ 重要 / 全部未完成 / 某分类 */
@@ -1650,6 +1672,8 @@ export interface TaskWidget {
   height: number;
   visible: boolean;
   showDone: boolean;
+  /** 置顶时拖到屏幕边缘自动缩进去（旧配置默认开） */
+  edgeHide: boolean;
 }
 
 /** 改便签设置：不传的字段不动 */
@@ -1659,6 +1683,7 @@ export interface TaskWidgetPatch {
   color?: TaskWidgetColor;
   layer?: TaskWidgetLayer;
   showDone?: boolean;
+  edgeHide?: boolean;
 }
 
 // ─── 待办分类 ─────────────────────────────────

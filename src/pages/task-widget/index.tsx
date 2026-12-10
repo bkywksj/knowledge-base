@@ -73,6 +73,7 @@ export default function TaskWidgetPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [adding, setAdding] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
   // 正在提交勾选的任务：防止连点两下把状态翻回去
   const [pending, setPending] = useState<Set<number>>(new Set());
 
@@ -186,6 +187,13 @@ export default function TaskWidgetPage() {
       unlisteners.forEach((fn) => fn());
     };
   }, [id]);
+
+  // 贴边隐藏：正在输入 / 开着设置时让 Rust 先别收起（鼠标移开去拿水杯，打了一半的字还在）
+  const dockBusy = inputFocused || menuOpen;
+  useEffect(() => {
+    if (!Number.isFinite(id)) return;
+    taskWidgetApi.setDockBusy(id, dockBusy).catch(() => {});
+  }, [id, dockBusy]);
 
   const palette: WidgetPalette = WIDGET_PALETTES[widget?.color ?? "yellow"];
   const category = categories.find((c) => c.id === widget?.categoryId) ?? null;
@@ -407,6 +415,8 @@ export default function TaskWidgetPage() {
           value={draft}
           disabled={!widget}
           onChange={(e) => setDraft(e.target.value)}
+          onFocus={() => setInputFocused(true)}
+          onBlur={() => setInputFocused(false)}
           onPressEnter={(e) => {
             if (!e.nativeEvent.isComposing) void add();
           }}
@@ -642,6 +652,19 @@ function SettingsPanel({
       >
         显示今天已完成的
       </Checkbox>
+      <Checkbox
+        checked={widget.edgeHide}
+        disabled={widget.layer !== "top"}
+        onChange={(e) => void onPatch({ edgeHide: e.target.checked })}
+        style={{ marginTop: 6, marginInlineStart: 0, fontSize: 12, display: "flex" }}
+      >
+        拖到屏幕边缘时自动隐藏
+      </Checkbox>
+      <div style={{ fontSize: 11, color: "#6b6878", marginTop: 2, paddingLeft: 24, lineHeight: 1.5 }}>
+        {widget.layer === "top"
+          ? "拖到左 / 右 / 上边缘松手，鼠标移开就缩进去，碰到边缘再滑出来"
+          : "仅在层级为「置顶」时生效"}
+      </div>
 
       <button
         type="button"
