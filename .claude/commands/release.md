@@ -59,7 +59,8 @@ Read src-tauri/tauri.conf.json  # 读取当前 version 和 productName
 使用 AskUserQuestion 询问：
 
 **问题1**：新版本号是什么？（当前: {当前版本}）
-- 选项：patch（x.y.Z+1）、minor（x.Y+1.0）、major（X+1.0.0）、自定义
+- 选项：patch、minor、major 三档各自算出具体号再列，外加自定义；按改动推荐的那档放第一个并标「(推荐)」
+- 🔴 版本号**每一位满 10 进 1**（见 release-publish「🔴 版本号规则」）：`1.2.9` 的 patch 是 `1.3.0`，`1.9.x` 的 minor 是 `2.0.0`，不出现 `1.10.0` 这类两位数段；算出来重复的号只列一次
 
 **问题2**：更新说明（将写入 README.md 版本历史）
 
