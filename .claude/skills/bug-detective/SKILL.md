@@ -79,12 +79,12 @@ failed to build Android app: ... cargo build ... exited with code 101
 **方案 B：把 cargo 编译输出重定向到纯 ASCII 路径**
 
 ```bash
-mkdir -p /c/cargo-target/<项目名>-android
+mkdir -p /e/build/cargo/<项目名>-mobile
 cd <原项目路径>  # 不动项目位置
 # ⚠️ 必须用 inline `env VAR=...` 形式，不要用 export
 # Windows bash run_in_background 启动时，export 的环境变量会在 wrapper 中被吞掉，
 # 导致 tauri-cli 收不到 TAURI_DEV_HOST，回退到局域网 IP（192.168.x.x）
-env TAURI_DEV_HOST=127.0.0.1 CARGO_TARGET_DIR="C:\\cargo-target\\<项目名>-android" pnpm tauri android dev
+env TAURI_DEV_HOST=127.0.0.1 CARGO_TARGET_DIR="E:\\build\\cargo\\<项目名>-mobile" pnpm tauri android dev
 ```
 
 **校验环境变量是否生效**：启动前 30 秒看日志第 6 行附近：

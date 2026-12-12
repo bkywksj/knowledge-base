@@ -269,8 +269,8 @@ ld.lld: error: cannot open ...knowledge_base_lib.*.rcgu.o : unspecified system_c
 **所有 `tauri android` 命令必须带 `CARGO_TARGET_DIR` 指到纯 ASCII 路径**（用 inline `env VAR=val`，不要 `export`，否则 background wrapper 会吞掉）：
 
 ```bash
-mkdir -p /c/cargo-target/kb-android
-env CARGO_TARGET_DIR="C:\\cargo-target\\kb-android" pnpm tauri android build --debug --apk
+mkdir -p /e/build/cargo/knowledge_base-mobile
+env CARGO_TARGET_DIR="E:\\build\\cargo\\knowledge_base-mobile" pnpm tauri android build --debug --apk
 ```
 
 > `subst K:` / `mklink /J` 都不行 —— tauri-cli 的 mobile 模块会 `canonicalize` 还原虚拟盘符，触发 `AssetDirOutsideOfAppRoot`。只能改 cargo 编译输出目录。详见 `bug-detective` 技能。
@@ -418,7 +418,7 @@ src-tauri/tauri.android.conf.json: "version": "0.1.0"
 | Rust 中启动子进程未设 `CREATE_NO_WINDOW` | 打包后变 GUI 进程，所有 `Command::new()` 必须设 `creation_flags(0x08000000)` |
 | `productName` 含中文导致 WiX MSI 打包失败 | 改用 NSIS (`"targets": ["nsis"]`) 或改 productName 为纯 ASCII |
 | `bundle.targets` 设为 `"all"` 在 CI 上出错 | CI 中通过 `--bundles` 参数指定，本地可用 `["nsis"]` |
-| **Android：项目路径含中文直接 `tauri android build`** | 必须 `env CARGO_TARGET_DIR="C:\\cargo-target\\<name>-android"` 前缀（NDK ld.lld 不认非 ASCII 路径） |
+| **Android：项目路径含中文直接 `tauri android build`** | 必须 `env CARGO_TARGET_DIR="E:\\build\\cargo\\<name>-mobile"` 前缀（NDK ld.lld 不认非 ASCII 路径） |
 | **以为发布 APK 还要连电脑** | `tauri android build` 出的 APK 是独立的（`tauri://localhost` 读 APK 内资源），只有 `tauri android dev` 模式才连 dev server |
 | **手改 `gen/android/` 后又跑 `tauri android init`** | init 会覆盖 AndroidManifest / strings.xml / 图标，手改的全丢；改完别再 init，或记下手改内容重新打 |
 | **Android 权限只在 capabilities 里声明** | AndroidManifest `<uses-permission>` 和 Tauri capabilities 是两套，摄像头/录音/联网两边都要声明 |
