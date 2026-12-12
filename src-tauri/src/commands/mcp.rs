@@ -742,6 +742,9 @@ pub enum InstallTarget {
     /// Claude Code (CLI)，写到 ~/.claude.json（与 tauri-cc 同一文件）。
     /// 支持 CLAUDE_CONFIG_DIR 环境变量覆盖（多实例模式）
     ClaudeCode,
+    /// DeepSeek Harness：写家目录级补丁 ~/.dsh/cordis.patch.yml（对所有 profile 生效），
+    /// 只动本应用那段带标记的块，见 [`crate::services::dsh_patch`]
+    Dsh,
 }
 
 /// 一键安装结果
@@ -784,6 +787,21 @@ pub fn mcp_install_to_client(
         }
         InstallTarget::ClaudeCode => locate_claude_code_config()
             .ok_or_else(|| "无法定位 Claude Code (CLI) 配置文件 ~/.claude.json".to_string())?,
+        InstallTarget::Dsh => {
+            let path = locate_dsh_config().ok_or_else(dsh_locate_error)?;
+            let mut args = vec!["--db-path", db_path_str.as_str()];
+            if writable {
+                args.push("--writable");
+            }
+            let (created_new, overwritten) =
+                install_dsh_at(&path, client_entry_name(), &sidecar_str, &args)?;
+            return Ok(InstallResult {
+                config_path: path.to_string_lossy().into_owned(),
+                created_new,
+                overwritten,
+                entry_name: client_entry_name().to_string(),
+            });
+        }
     };
 
     let mut args = vec!["--db-path".to_string(), db_path_str];
@@ -996,7 +1014,80 @@ fn remove_entry_at(path: &Path, name: &str) -> Result<bool, String> {
     Ok(removed)
 }
 
+// ─── DeepSeek Harness：~/.dsh/cordis.patch.yml ─────────────────────
+//
+// 不是 JSON：YAML 补丁列表，可能有 dsh 专用标签，所以不解析，只增删本应用带标记的那一段（dsh_patch 纯文本处理），
+// 块外逐字节保留。写入同样走 write_with_backup（备份 + 原子写）。
+
+/// 读补丁文件：不存在 → `(false, "")`；读失败 → 报错（绝不当空文件写回）
+fn read_dsh_text(path: &Path) -> Result<(bool, String), String> {
+    match std::fs::read_to_string(path) {
+        Ok(s) => Ok((true, s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((false, String::new())),
+        Err(e) => Err(format!(
+            "读取 {} 失败（{e}）。为免覆盖你原来的内容，没有写入",
+            path.display()
+        )),
+    }
+}
+
+/// 写入 / 更新本应用的 dsh 块，返回 `(是否新建了文件, 是否已有同名条目)`
+fn install_dsh_at(
+    path: &Path,
+    name: &str,
+    command: &str,
+    args: &[&str],
+) -> Result<(bool, bool), String> {
+    use crate::services::dsh_patch;
+    let (existed_file, text) = read_dsh_text(path)?;
+    let overwritten = dsh_patch::has_entry(&text, name);
+    let lines = dsh_patch::block_with_args(name, "知识库", command, args, &[]);
+    let next = dsh_patch::upsert(&text, name, &lines)
+        .map_err(|e| format!("{}：{e}", path.display()))?;
+    write_with_backup(path, &next).map_err(|e| format!("写入 {} 失败: {}", path.display(), e))?;
+    Ok((!existed_file, overwritten))
+}
+
+/// 删掉本应用的 dsh 块，返回是否真删了
+fn remove_dsh_at(path: &Path, name: &str) -> Result<bool, String> {
+    let (existed_file, text) = read_dsh_text(path)?;
+    if !existed_file {
+        return Ok(false);
+    }
+    match crate::services::dsh_patch::remove(&text, name)
+        .map_err(|e| format!("{}：{e}", path.display()))?
+    {
+        Some((next, _)) => {
+            write_with_backup(path, &next)
+                .map_err(|e| format!("写入 {} 失败: {}", path.display(), e))?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// 本应用的 dsh 块状态：`(已接入, 带 --writable)`
+fn dsh_status_at(path: &Path, name: &str) -> Result<(bool, bool), String> {
+    let (_, text) = read_dsh_text(path)?;
+    Ok(match crate::services::dsh_patch::our_block(&text, name) {
+        Some(lines) => (true, lines.iter().any(|l| l.contains("'--writable'"))),
+        None => (false, false),
+    })
+}
+
+fn dsh_locate_error() -> String {
+    "无法定位 DeepSeek Harness 配置文件 ~/.dsh/cordis.patch.yml".to_string()
+}
+
 // ─── 客户端配置路径定位 ─────────────────────────────────────────
+
+/// DeepSeek Harness 家目录级补丁 = ~/.dsh/cordis.patch.yml（Windows 下 USERPROFILE 兜底）
+fn locate_dsh_config() -> Option<PathBuf> {
+    let home = std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("USERPROFILE").ok())?;
+    Some(crate::services::dsh_patch::config_path(Path::new(&home)))
+}
 
 fn locate_claude_desktop_config() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
@@ -1074,6 +1165,14 @@ pub fn mcp_uninstall_from_client(target: InstallTarget) -> Result<UninstallResul
         }
         InstallTarget::ClaudeCode => locate_claude_code_config()
             .ok_or_else(|| "无法定位 Claude Code (CLI) 配置文件 ~/.claude.json".to_string())?,
+        InstallTarget::Dsh => {
+            let path = locate_dsh_config().ok_or_else(dsh_locate_error)?;
+            let removed = remove_dsh_at(&path, client_entry_name())?;
+            return Ok(UninstallResult {
+                config_path: path.to_string_lossy().into_owned(),
+                removed,
+            });
+        }
     };
 
     let removed = remove_entry_at(&config_path, client_entry_name())?;
@@ -1105,6 +1204,21 @@ pub fn mcp_check_install_status(target: InstallTarget) -> Result<ClientInstallSt
         }
         InstallTarget::ClaudeCode => locate_claude_code_config()
             .ok_or_else(|| "无法定位 Claude Code (CLI) 配置文件 ~/.claude.json".to_string())?,
+        InstallTarget::Dsh => {
+            let path = locate_dsh_config().ok_or_else(dsh_locate_error)?;
+            let config_exists = path.exists();
+            let (installed, writable) = if config_exists {
+                dsh_status_at(&path, client_entry_name())?
+            } else {
+                (false, false)
+            };
+            return Ok(ClientInstallStatus {
+                config_path: path.to_string_lossy().into_owned(),
+                config_exists,
+                installed,
+                writable,
+            });
+        }
     };
 
     let config_path_str = config_path.to_string_lossy().into_owned();
@@ -1278,6 +1392,41 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn dsh_install_status_remove_keeps_user_patches() {
+        let dir = temp_dir();
+        let p = dir.join(".dsh").join("cordis.patch.yml");
+        // 新建
+        let (created, overwritten) =
+            install_dsh_at(&p, "knowledge-base", "C:\\kb\\kb-mcp.exe", &["--db-path", "x.db"])
+                .unwrap();
+        assert!(created && !overwritten);
+        assert_eq!(dsh_status_at(&p, "knowledge-base").unwrap(), (true, false));
+        // 用户自己的补丁 + 更新为可写
+        let user = "# 用户自己的\n- set:\n    foo: 1\n";
+        let text = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, format!("{user}{text}")).unwrap();
+        let (created, overwritten) = install_dsh_at(
+            &p,
+            "knowledge-base",
+            "C:\\kb\\kb-mcp.exe",
+            &["--db-path", "x.db", "--writable"],
+        )
+        .unwrap();
+        assert!(!created && overwritten);
+        assert_eq!(dsh_status_at(&p, "knowledge-base").unwrap(), (true, true));
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("args: ['--db-path', 'x.db', '--writable']"));
+        assert_eq!(text.matches("id: mcp-knowledge-base").count(), 1);
+        // 移除后只剩用户的
+        assert!(remove_dsh_at(&p, "knowledge-base").unwrap());
+        assert!(!remove_dsh_at(&p, "knowledge-base").unwrap());
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.starts_with(user));
+        assert!(!text.contains("knowledge-base"));
+        assert_eq!(dsh_status_at(&p, "knowledge-base").unwrap(), (false, false));
     }
 
     #[test]
