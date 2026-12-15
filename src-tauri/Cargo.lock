@@ -86,9 +86,9 @@ dependencies = [
 
 [[package]]
 name = "ai-profile"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbf360c80f974f4b3486d29c6a36280a7b22d323e06032dc8283870ed2411cbe"
+checksum = "c2e0a69eb676468abb805b29f871981e1c086122f5824588c88705a74960fed4"
 dependencies = [
  "base64 0.22.1",
  "log",
