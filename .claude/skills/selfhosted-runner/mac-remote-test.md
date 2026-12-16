@@ -3,7 +3,7 @@
 适用于 Tauri 和 Qt 项目：确认 Windows 上的功能在 Mac 上表现一致，记下差异，再决定发版。不依赖 Claude 桌面版 Remote Control。
 
 - **本机就是 Mac**：本机编译、打包、测试（本机装了 AgileShot 可直接用它的 MCP 操作界面）。第 1、3 节不用看。
-- **本机不是 Mac**：代码只在 Windows 改。日常改 bug 走「快速迭代」：补丁传到 Mac，在固定源码目录里增量编译。发版验收只认 CI 或 Release 出的正式包。
+- **本机不是 Mac**：代码只在 Windows 改。**测改动一律传代码**（补丁传到 Mac，在固定源码目录里增量编译），不管改动推没推送。只有发版验收才用 runner / CI 出的正式包。
 
 ## 1. 选路
 
@@ -56,8 +56,7 @@ Mac 上的目录（按框架和项目分，和 Windows 一一对应）：
 | 情况 | 做法 |
 |---|---|
 | 发版前验收、测已发版本 | 用 Release 里的 Mac 包 |
-| 改动已推到远端 | 直接在那个分支上手动触发 release.yml，不打 tag。Tauri 选 `platforms=macos`、`test_build=true`；Qt 选 `platforms=macos`（Qt 在分支上跑本来就只传 artifact，不建 Release）。**不另推测试分支，也不为此问用户推送** |
-| 改动只在本地 | 照项目推送规则推送，再按上一行 |
+| 符合上面 1B 条件、还没发版（如验公证、安装包、发版前试包） | 在已推送的分支上手动触发 release.yml，不打 tag。Tauri 选 `platforms=macos`、`test_build=true`；Qt 选 `platforms=macos`（Qt 在分支上跑本来就只传 artifact，不建 Release）。不另推测试分支 |
 
 选构建机：
 

@@ -42,7 +42,7 @@ description: |
 2. 遵守远程工具审批。确认实际包版本和摘要，安装或覆盖已有应用前核对授权与用户数据。使用对应安装包验证启动、退出重开、变更功能和权限提示。涉及更新时用允许的测试渠道验证升级和数据保留。
 3. 记录设备系统、运行架构、版本、结果与未测项。交叉编译、签名、公证、模拟器和无界面测试分别记录，不能代替另一架构或真实桌面验收。
 
-本机不是 Mac 时照 [mac-remote-test.md](mac-remote-test.md) 做：代码只在 Windows 改；日常改 bug 把补丁传到 Mac 的 `~/dev` 固定源码目录增量编译、用 Developer ID 签名后替换安装，验证通过再推送；发版验收只认 CI 或 Release 出的正式包，改动已推到远端就直接在那个分支上手动触发出包，不另推测试分支；自托管 runner 没配或不在线时可勾 `hosted_runner` 走 GitHub 托管机。界面测试先查 Reeve 里这台 Mac 有没有 AgileShot 工具，有就配合它测；没有就问用户一次要不要装，不装就用 Mac 自带的 osascript 和日志测。
+本机不是 Mac 时照 [mac-remote-test.md](mac-remote-test.md) 做：代码只在 Windows 改；测改动一律传代码（不管推没推送）：补丁传到 Mac 的 `~/dev` 固定源码目录增量编译、用 Developer ID 签名后替换安装，验证通过再推送；只有发版验收、验证打包本身才用 runner / CI 出的正式包，不另推测试分支；自托管 runner 没配或不在线时可勾 `hosted_runner` 走 GitHub 托管机。界面测试先查 Reeve 里这台 Mac 有没有 AgileShot 工具，有就配合它测；没有就问用户一次要不要装，不装就用 Mac 自带的 osascript 和日志测。
 
 ## 交付检查
 
