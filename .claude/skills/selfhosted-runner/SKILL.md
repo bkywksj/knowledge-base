@@ -42,7 +42,7 @@ description: |
 2. 遵守远程工具审批。确认实际包版本和摘要，安装或覆盖已有应用前核对授权与用户数据。使用对应安装包验证启动、退出重开、变更功能和权限提示。涉及更新时用允许的测试渠道验证升级和数据保留。
 3. 记录设备系统、运行架构、版本、结果与未测项。交叉编译、签名、公证、模拟器和无界面测试分别记录，不能代替另一架构或真实桌面验收。
 
-本机不是 Mac、只能经 SSH 远程操作测试机时，照 [mac-remote-test.md](mac-remote-test.md) 做：从测试分支拉代码打本地包，用 `mac-tools/` 里的辅助功能小工具读界面、点按钮、输入，逐项对照 Windows 记录差异。不需要 Claude 桌面版 Remote Control。
+本机不是 Mac、只能经 SSH 远程操作测试机时，照 [mac-remote-test.md](mac-remote-test.md) 做：远程 Mac 只装 CI 或 Release 出的正式包（没发版的改动推测试分支让 CI 出包），不在远程 Mac 上从源码编译；用 `mac-tools/` 里的辅助功能小工具读界面、点按钮、输入，逐项对照 Windows 记录差异。不需要 Claude 桌面版 Remote Control。
 
 ## 交付检查
 
