@@ -37,6 +37,17 @@ import { MermaidPreview } from "./MermaidPreview";
 import { useEditorEditable } from "./useEditorEditable";
 const lowlight = createLowlight(common);
 
+/** 事件 / 选区是否落在 Mermaid 渲染后的 SVG 预览区里（不含出错 / 加载态） */
+function isInMermaidPreview(target: EventTarget | Node | null): boolean {
+  const el =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+  return !!el?.closest(".mermaid-preview--svg");
+}
+
 /** 不属于 lowlight 高亮语言、但在编辑器中有特殊 NodeView 行为的"伪语言" */
 const PSEUDO_LANGUAGES: { value: string; label: string }[] = [
   { value: "mermaid", label: "Mermaid 流程图" },
@@ -158,7 +169,25 @@ export const CodeBlockEnhanced = CodeBlockLowlight.extend({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(CodeBlockNodeView);
+    const render = ReactNodeViewRenderer(CodeBlockNodeView);
+    return (props) => {
+      const view = render(props) as {
+        stopEvent?: (event: Event) => boolean;
+        ignoreMutation?: (mutation: { type: string; target: Node }) => boolean;
+      };
+      // Mermaid 预览区交给预览组件自己处理：单击选中节点、拖选文字、Ctrl+C、右键菜单、
+      // 双击才进编辑。否则 ProseMirror 会在 mousedown / 选区变化时把光标移进代码块，
+      // cursorInBlock=true → 预览瞬间切回源码，用户"点一下就变成文本"，没法复制框里的字。
+      const origStopEvent = view.stopEvent?.bind(view);
+      const origIgnoreMutation = view.ignoreMutation?.bind(view);
+      view.stopEvent = (event) =>
+        isInMermaidPreview(event.target) ? true : (origStopEvent?.(event) ?? false);
+      view.ignoreMutation = (mutation) =>
+        mutation.type === "selection" && isInMermaidPreview(mutation.target)
+          ? true
+          : (origIgnoreMutation?.(mutation) ?? false);
+      return view as ReturnType<typeof render>;
+    };
   },
 
   /**
@@ -656,7 +685,7 @@ function CodeBlockNodeView({
         </Tooltip>
       </div>
       {showMermaidPreview && (
-        <MermaidPreview code={codeText} onClick={focusIntoBlock} />
+        <MermaidPreview code={codeText} onEdit={focusIntoBlock} />
       )}
       {/* NodeViewContent 必须始终挂载在 DOM 中，否则 ProseMirror 无法把内容写入；
           mermaid 预览态下用 display:none 隐藏，但保留 PM 的 contentDOM 锚点 */}

@@ -709,6 +709,30 @@ body,
   color: var(--ant-color-text);
 }
 
+/* Mermaid 预览：单击选中节点、可拖选文字，双击才进源码编辑 */
+.mermaid-preview--svg {
+  outline: none;
+  border-radius: 6px;
+}
+.mermaid-preview--svg:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary, #1677ff) 35%, transparent);
+}
+.mermaid-preview__svg,
+.mermaid-preview__svg svg,
+.mermaid-preview__svg svg * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mermaid-preview__svg g.node,
+.mermaid-preview__svg g.cluster,
+.mermaid-preview__svg g.edgeLabel {
+  cursor: pointer;
+}
+.mermaid-preview__svg .mermaid-node-selected {
+  filter: drop-shadow(0 0 2px var(--ant-color-primary, #1677ff))
+    drop-shadow(0 0 4px var(--ant-color-primary, #1677ff));
+}
+
 /* 图片 + 图注（FigureExtension 渲染的 <figure> 块） */
 .tiptap-figure {
   margin: 12px 0;
