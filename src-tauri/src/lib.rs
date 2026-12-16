@@ -1371,6 +1371,7 @@ pub fn run() {
             commands::lan_sync::lan_sync_disable,
             commands::lan_sync::lan_sync_pairing_payload,
             commands::lan_sync::lan_sync_reset_pairing,
+            commands::lan_sync::lan_sync_set_interface,
             // 系统模块
             commands::system::greet,
             commands::system::get_system_info,

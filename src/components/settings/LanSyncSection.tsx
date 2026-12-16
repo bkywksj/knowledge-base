@@ -5,6 +5,7 @@ import {
   Button,
   InputNumber,
   Popconfirm,
+  Select,
   Space,
   Switch,
   Tag,
@@ -14,10 +15,28 @@ import {
 import { ReloadOutlined } from "@ant-design/icons";
 import QRCode from "qrcode";
 import { lanSyncApi } from "@/lib/api";
-import type { LanSyncStatus } from "@/types";
+import type { LanInterface, LanSyncStatus } from "@/types";
 import { relativeTime } from "@/lib/utils";
 
 const { Text, Paragraph } = Typography;
+
+/** 网卡下拉里「自动」选项的值（网卡名不会以 \u0000 开头，不会撞名） */
+const AUTO_IFACE = "\u0000auto";
+
+/** 一块网卡可能有多个 IPv4，下拉里按网卡名合并成一项（保持后端给的推荐顺序） */
+function groupByName(list: LanInterface[]) {
+  const map = new Map<string, { name: string; ips: string[]; isVirtual: boolean; isPrivate: boolean }>();
+  for (const i of list) {
+    const g = map.get(i.name);
+    if (g) {
+      g.ips.push(i.ip);
+      g.isPrivate ||= i.isPrivate;
+    } else {
+      map.set(i.name, { name: i.name, ips: [i.ip], isVirtual: i.isVirtual, isPrivate: i.isPrivate });
+    }
+  }
+  return [...map.values()];
+}
 
 /**
  * 局域网同步（手机 ↔ 本机）设置区。方案见 docs/tasks/lan-sync-tasks.md。
@@ -83,6 +102,19 @@ export function LanSyncSection() {
     }
   }
 
+  async function handleSelectIface(name: string | null) {
+    setBusy(true);
+    try {
+      const s = await lanSyncApi.setInterface(name);
+      setStatus(s);
+      if (s.running) message.success("已切换网卡，请在手机上重新扫一次二维码");
+    } catch (e) {
+      message.error(`切换网卡失败：${e}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleResetPairing() {
     setBusy(true);
     try {
@@ -124,6 +156,58 @@ export function LanSyncSection() {
           style={{ width: 120 }}
         />
       </div>
+
+      <div className="flex items-center justify-between py-1">
+        <Text>网卡</Text>
+        <Select<string>
+          value={status.selectedIface ?? AUTO_IFACE}
+          disabled={busy}
+          onChange={(v) => void handleSelectIface(v === AUTO_IFACE ? null : v)}
+          // 展开时重新取网卡列表（刚插上网线 / 开了热点）；只更新 status，不动用户正在改的端口
+          onOpenChange={(open) => {
+            if (open) void lanSyncApi.status().then(setStatus).catch(() => {});
+          }}
+          style={{ width: 320 }}
+          popupMatchSelectWidth={false}
+          options={[
+            { value: AUTO_IFACE, label: "自动（推荐）" },
+            ...groupByName(status.interfaces).map((i) => ({
+              value: i.name,
+              label: (
+                <span>
+                  {i.name} · {i.ips.join("、")}
+                  {i.isVirtual && (
+                    <Tag className="ml-1" variant="filled">
+                      虚拟
+                    </Tag>
+                  )}
+                  {!i.isPrivate && (
+                    <Tag className="ml-1" variant="filled" color="orange">
+                      非局域网段
+                    </Tag>
+                  )}
+                </span>
+              ),
+            })),
+            // 选过的网卡暂时不在（拔了网线等）：仍显示在下拉里，用户看得到当前选择
+            ...(status.selectedIface && status.selectedIfaceMissing
+              ? [{ value: status.selectedIface, label: `${status.selectedIface}（未连接）` }]
+              : []),
+          ]}
+        />
+      </div>
+      <Paragraph type="secondary" style={{ fontSize: 12, margin: "0 0 4px" }}>
+        电脑装了虚拟机、VPN、WSL 或有多块网卡时，手机可能连错地址，可以在这里指定和手机在同一个 Wi-Fi 的那块网卡。
+        换了网卡后，手机要重新扫一次二维码。
+      </Paragraph>
+      {status.selectedIfaceMissing && (
+        <Alert
+          type="warning"
+          showIcon
+          className="mt-1"
+          title={`指定的网卡「${status.selectedIface}」现在没有连接，暂时按自动选择地址`}
+        />
+      )}
 
       {status.enabled && !running && (
         <Alert

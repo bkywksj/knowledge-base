@@ -1516,6 +1516,8 @@ export const lanSyncApi = {
   pairingPayload: () => invoke<string>("lan_sync_pairing_payload"),
   /** 重新生成配对码：已配对设备全部失效 */
   resetPairing: () => invoke<LanSyncStatus>("lan_sync_reset_pairing"),
+  /** 指定给手机连的网卡；null = 自动 */
+  setInterface: (name: string | null) => invoke<LanSyncStatus>("lan_sync_set_interface", { name }),
 };
 
 export const syncV1Api = {

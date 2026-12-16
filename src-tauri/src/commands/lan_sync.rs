@@ -47,6 +47,17 @@ pub fn lan_sync_pairing_payload(state: State<'_, AppState>) -> Result<String, St
     lan_sync::pairing_payload(&state.db).map_err(|e| e.to_string())
 }
 
+/// 指定给手机连的网卡（多网卡电脑用）；传 None / 空串 = 自动。
+/// 服务监听的是 0.0.0.0，换网卡不用重启服务，只影响二维码和界面上显示的地址
+#[tauri::command]
+pub async fn lan_sync_set_interface(
+    state: State<'_, AppState>,
+    name: Option<String>,
+) -> Result<LanSyncStatus, String> {
+    lan_sync::set_selected_iface(&state.db, name.as_deref()).map_err(|e| e.to_string())?;
+    Ok(state.lan_sync.status(&state.db).await)
+}
+
 /// 重新生成配对码：已配对的设备全部失效、需重新扫码。服务在跑就按新令牌重启
 #[tauri::command]
 pub async fn lan_sync_reset_pairing(

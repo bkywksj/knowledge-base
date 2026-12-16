@@ -31,6 +31,8 @@ pub const KEY_KEY: &str = "lan_sync.key_der";
 pub const KEY_BACKEND_ID: &str = "lan_sync.backend_id";
 /// 最近一次收到手机改动的时间（本地时间）。中转源自己每 5 分钟也会同步，不能拿它的时间当「手机同步时间」
 pub const KEY_LAST_CLIENT_SYNC: &str = "lan_sync.last_client_sync";
+/// 用户指定的网卡名（空 = 自动）。存网卡名不存 IP：DHCP 换了地址网卡名不变，选择依然有效
+pub const KEY_IFACE: &str = "lan_sync.iface";
 
 /// 默认端口：避开常见开发端口；被占用时用户可在设置里改
 pub const DEFAULT_PORT: u16 = 47321;
@@ -78,6 +80,26 @@ pub struct LanSyncStatus {
     pub last_client_sync: Option<String>,
     /// 「本机中转」源最近一次同步失败的错误（合并手机改动失败时用户在这里能看到）
     pub host_last_error: Option<String>,
+    /// 本机所有可选的 IPv4 网卡（自动模式下的推荐顺序）
+    pub interfaces: Vec<LanInterface>,
+    /// 用户指定的网卡名；None = 自动
+    pub selected_iface: Option<String>,
+    /// 指定的网卡当前不在（拔了网线 / 关了虚拟机），已临时退回自动
+    pub selected_iface_missing: bool,
+}
+
+/// 一块带 IPv4 的网卡（给设置页下拉框用）
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanInterface {
+    pub name: String,
+    pub ip: String,
+    /// 按网卡名判断的虚拟网卡（虚拟机 / WSL / Docker / VPN 等），自动模式下排在后面
+    pub is_virtual: bool,
+    /// 私网地址（10/8、172.16/12、192.168/16）。自动模式只用私网地址；手动可以选非私网（如 Tailscale 100.x）
+    pub is_private: bool,
+    /// 出口网卡（默认路由）
+    pub is_default_route: bool,
 }
 
 fn get(db: &Database, key: &str) -> String {
@@ -224,16 +246,23 @@ impl LanSyncState {
         let host_last_error = host_backend_id(db)
             .and_then(|id| db.get_sync_backend(id).ok().flatten())
             .and_then(|b| b.last_error);
+        let interfaces = lan_interfaces();
+        let selected_iface = selected_iface(db);
+        let selected_iface_missing =
+            selected_iface.as_ref().is_some_and(|n| !interfaces.iter().any(|i| &i.name == n));
         LanSyncStatus {
             enabled: get(db, KEY_ENABLED) == "1",
             running,
             port: running_port.unwrap_or_else(|| port(db)),
-            hosts: lan_ipv4_hosts(),
+            hosts: hosts_for(&interfaces, selected_iface.as_deref()),
             device_name: device_name(),
             fingerprint,
             backend_id: host_backend_id(db),
             last_client_sync: Some(get(db, KEY_LAST_CLIENT_SYNC)).filter(|s| !s.is_empty()),
             host_last_error,
+            interfaces,
+            selected_iface,
+            selected_iface_missing,
         }
     }
 }
@@ -277,7 +306,7 @@ pub fn pairing_payload(db: &Database) -> Result<String, AppError> {
         t: "kb-lan".into(),
         v: 1,
         name: device_name(),
-        hosts: lan_ipv4_hosts(),
+        hosts: lan_ipv4_hosts(db),
         port: port(db),
         fp: cert_fingerprint(&id.cert_der),
         token: ensure_token(db)?,
@@ -291,28 +320,69 @@ pub fn reset_token(db: &Database) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 本机所有可用于局域网的 IPv4（配对二维码里带上，手机挨个试）。
-/// 多网卡 / VPN 时不止一个：默认路由那块网卡排第一（最可能和手机同网），其余私网地址随后
-pub fn lan_ipv4_hosts() -> Vec<String> {
-    let all: Vec<std::net::Ipv4Addr> = if_addrs::get_if_addrs()
+fn selected_iface(db: &Database) -> Option<String> {
+    Some(get(db, KEY_IFACE)).filter(|s| !s.trim().is_empty())
+}
+
+/// 指定网卡；None 或空串 = 自动。只存不校验存在性：网卡暂时不在时退回自动，回来了自动恢复
+pub fn set_selected_iface(db: &Database, name: Option<&str>) -> Result<(), AppError> {
+    db.set_config(KEY_IFACE, name.map(str::trim).unwrap_or(""))
+}
+
+/// 配对二维码 / 界面上给手机的地址：用户指定了网卡就只给那块网卡的地址（手机不用挨个试、等超时），
+/// 没指定或指定的网卡当前不在就按自动规则给全部私网地址
+pub fn lan_ipv4_hosts(db: &Database) -> Vec<String> {
+    hosts_for(&lan_interfaces(), selected_iface(db).as_deref())
+}
+
+fn hosts_for(interfaces: &[LanInterface], selected: Option<&str>) -> Vec<String> {
+    if let Some(name) = selected {
+        let picked: Vec<String> = interfaces.iter().filter(|i| i.name == name).map(|i| i.ip.clone()).collect();
+        if !picked.is_empty() {
+            return picked;
+        }
+    }
+    interfaces.iter().filter(|i| i.is_private).map(|i| i.ip.clone()).collect()
+}
+
+/// 本机所有 IPv4 网卡（去掉回环 / 169.254 自动地址 / 手机移动数据），按自动模式的推荐顺序排
+pub fn lan_interfaces() -> Vec<LanInterface> {
+    let all: Vec<(String, std::net::Ipv4Addr)> = if_addrs::get_if_addrs()
         .map(|ifs| {
             ifs.into_iter()
                 // 手机当主机：移动数据网卡拿到的运营商地址也是 10.x 私网段，放进二维码对方会先试它、等超时
                 .filter(|i| !is_cellular_iface(&i.name))
                 .filter_map(|i| match i.ip() {
-                    std::net::IpAddr::V4(v4) => Some(v4),
+                    std::net::IpAddr::V4(v4) => Some((i.name, v4)),
                     _ => None,
                 })
                 .collect()
         })
         .unwrap_or_default();
-    order_hosts(default_route_ipv4(), all)
+    order_interfaces(default_route_ipv4(), all)
 }
 
 /// 安卓移动数据网卡（高通 rmnet、联发科 ccmni 等）。真机实测 Xiaomi 15 Ultra 上 rmnet 拿到 10.95.x.x，
 /// 按私网段过滤拦不住，只能按网卡名排除。电脑上没有这些名字，不受影响
 fn is_cellular_iface(name: &str) -> bool {
     ["rmnet", "ccmni", "pdp", "v4-rmnet", "clat"].iter().any(|p| name.starts_with(p))
+}
+
+/// 虚拟网卡：虚拟机 / WSL / Docker / VPN / 代理 TUN 等。这些网卡常带 192.168.x / 172.x 私网地址，
+/// 手机却连不到；自动模式下排到物理网卡后面（不剔除：少数人就是要用它，比如 VPN 组网）。
+/// 只能按网卡名猜：Windows 是「友好名」（如「vEthernet (WSL)」「VMware Network Adapter VMnet8」），
+/// macOS / Linux 是 utun0、docker0、veth… 之类
+fn is_virtual_iface(name: &str) -> bool {
+    let n = name.to_lowercase();
+    const KEYWORDS: &[&str] = &[
+        "vethernet", "hyper-v", "vmware", "vmnet", "virtualbox", "vbox", "docker", "wsl", "virbr",
+        "veth", "zerotier", "tailscale", "wireguard", "radmin", "hamachi", "openvpn", "vpn",
+        "tap-", "tap0", "tun", "clash", "mihomo", "meta", "sing-box", "npcap", "loopback",
+        "bluetooth", "蓝牙", "sangfor", "easyconnect", "bridge", "awdl", "llw", "anpi",
+    ];
+    KEYWORDS.iter().any(|k| n.contains(k))
+        || n.starts_with("br-")
+        || n.starts_with("wg")
 }
 
 /// 出口网卡地址：UDP connect 到公网地址只选路、不真的发包，断网时只要有默认路由也能拿到
@@ -325,19 +395,33 @@ fn default_route_ipv4() -> Option<std::net::Ipv4Addr> {
     }
 }
 
-/// 过滤并排序：只留私网地址（10/8、172.16/12、192.168/16），去掉回环 / 169.254 自动地址；
-/// 默认路由地址排第一，其余按地址排序去重。
-/// 默认路由地址必须本来就在 `all` 里才挪到第一位：手机只开移动数据时默认路由走 rmnet，
-/// 它已被按网卡名排除，不能从这里又塞回去
-fn order_hosts(default: Option<std::net::Ipv4Addr>, all: Vec<std::net::Ipv4Addr>) -> Vec<String> {
-    let mut v: Vec<std::net::Ipv4Addr> = all.into_iter().filter(|ip| ip.is_private()).collect();
-    v.sort();
-    v.dedup();
-    if let Some(d) = default.filter(|d| v.contains(d)) {
-        v.retain(|ip| *ip != d);
-        v.insert(0, d);
-    }
-    v.into_iter().map(|ip| ip.to_string()).collect()
+/// 过滤并排序：去掉回环 / 169.254 自动地址 / 0.0.0.0，同一地址去重。排序（即自动模式的优先级）：
+/// 私网 > 非私网，物理网卡 > 虚拟网卡，出口网卡 > 其它，最后按地址。
+/// 出口网卡（默认路由）只在本来就在 `all` 里时才算：手机只开移动数据时默认路由走 rmnet，
+/// 它已被按网卡名排除，不能从这里又塞回去。开着 VPN / 代理 TUN 时出口可能是虚拟网卡，
+/// 所以「物理」优先级比「出口」高
+fn order_interfaces(
+    default: Option<std::net::Ipv4Addr>,
+    all: Vec<(String, std::net::Ipv4Addr)>,
+) -> Vec<LanInterface> {
+    let mut seen = std::collections::HashSet::new();
+    let mut v: Vec<(String, std::net::Ipv4Addr)> = all
+        .into_iter()
+        .filter(|(_, ip)| !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified())
+        .filter(|(_, ip)| seen.insert(*ip))
+        .collect();
+    v.sort_by_key(|(name, ip)| {
+        (!ip.is_private(), is_virtual_iface(name), Some(*ip) != default, *ip, name.clone())
+    });
+    v.into_iter()
+        .map(|(name, ip)| LanInterface {
+            is_virtual: is_virtual_iface(&name),
+            is_private: ip.is_private(),
+            is_default_route: Some(ip) == default,
+            ip: ip.to_string(),
+            name,
+        })
+        .collect()
 }
 
 /// 电脑同步「本机中转」源时持有的租约；Drop 自动释放
@@ -382,27 +466,108 @@ mod tests {
         Database::init(":memory:").unwrap()
     }
 
+    fn ip(s: &str) -> std::net::Ipv4Addr {
+        s.parse().unwrap()
+    }
+
+    fn auto_hosts(default: Option<std::net::Ipv4Addr>, all: Vec<(&str, std::net::Ipv4Addr)>) -> Vec<String> {
+        let ifs = order_interfaces(default, all.into_iter().map(|(n, i)| (n.to_string(), i)).collect());
+        hosts_for(&ifs, None)
+    }
+
     #[test]
     fn hosts_keep_private_lan_only_with_default_route_first() {
-        let ip = |s: &str| s.parse::<std::net::Ipv4Addr>().unwrap();
         let all = vec![
-            ip("127.0.0.1"),
-            ip("169.254.3.4"),
-            ip("192.168.1.23"),
-            ip("10.8.0.2"),
-            ip("8.8.8.8"),
-            ip("172.20.1.5"),
-            ip("192.168.1.23"),
+            ("lo", ip("127.0.0.1")),
+            ("eth1", ip("169.254.3.4")),
+            ("wlan0", ip("192.168.1.23")),
+            ("eth0", ip("10.8.0.2")),
+            ("ppp0", ip("8.8.8.8")),
+            ("eth2", ip("172.20.1.5")),
+            ("wlan0", ip("192.168.1.23")),
         ];
         assert_eq!(
-            order_hosts(Some(ip("192.168.1.23")), all.clone()),
+            auto_hosts(Some(ip("192.168.1.23")), all.clone()),
             vec!["192.168.1.23", "10.8.0.2", "172.20.1.5"]
         );
         // 默认路由不是私网地址（比如直接拨号拿到公网 IP）就不放进来
-        assert_eq!(order_hosts(Some(ip("8.8.8.8")), all), vec!["10.8.0.2", "172.20.1.5", "192.168.1.23"]);
-        assert!(order_hosts(None, vec![ip("127.0.0.1")]).is_empty());
+        assert_eq!(auto_hosts(Some(ip("8.8.8.8")), all), vec!["10.8.0.2", "172.20.1.5", "192.168.1.23"]);
+        assert!(auto_hosts(None, vec![("lo", ip("127.0.0.1"))]).is_empty());
         // 默认路由地址不在候选里（手机只开移动数据，rmnet 已按网卡名排除）→ 不塞回去
-        assert_eq!(order_hosts(Some(ip("10.95.156.27")), vec![ip("192.168.31.53")]), vec!["192.168.31.53"]);
+        assert_eq!(
+            auto_hosts(Some(ip("10.95.156.27")), vec![("wlan0", ip("192.168.31.53"))]),
+            vec!["192.168.31.53"]
+        );
+    }
+
+    #[test]
+    fn virtual_adapters_go_after_physical_even_if_default_route() {
+        // 多网卡电脑：VMware / WSL 的 192.168.x、172.x 排在真实网卡前面会让手机先试错地址；
+        // 开着 VPN 时出口是虚拟网卡，也要让物理网卡优先
+        let all = vec![
+            ("VMware Network Adapter VMnet8", ip("192.168.10.1")),
+            ("vEthernet (WSL)", ip("172.25.16.1")),
+            ("以太网 2", ip("192.168.31.20")),
+            ("OpenVPN Data Channel Offload", ip("10.8.0.6")),
+            ("WLAN", ip("192.168.1.5")),
+        ];
+        let ifs = order_interfaces(Some(ip("10.8.0.6")), all.iter().map(|(n, i)| (n.to_string(), *i)).collect());
+        let names: Vec<&str> = ifs.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["WLAN", "以太网 2", "OpenVPN Data Channel Offload", "vEthernet (WSL)", "VMware Network Adapter VMnet8"]
+        );
+        assert!(ifs[2].is_default_route && ifs[2].is_virtual);
+        assert!(!ifs[0].is_virtual && !ifs[1].is_virtual);
+    }
+
+    #[test]
+    fn selected_iface_wins_and_falls_back_to_auto_when_missing() {
+        let ifs = order_interfaces(
+            Some(ip("192.168.1.5")),
+            vec![
+                ("WLAN".into(), ip("192.168.1.5")),
+                ("以太网 2".into(), ip("192.168.31.20")),
+                ("Tailscale".into(), ip("100.101.1.2")),
+            ],
+        );
+        assert_eq!(hosts_for(&ifs, Some("以太网 2")), vec!["192.168.31.20"]);
+        // 手动可以选非私网地址（如 Tailscale 组网），自动模式不会用它
+        assert_eq!(hosts_for(&ifs, Some("Tailscale")), vec!["100.101.1.2"]);
+        assert_eq!(hosts_for(&ifs, None), vec!["192.168.1.5", "192.168.31.20"]);
+        assert_eq!(hosts_for(&ifs, Some("拔掉的网卡")), vec!["192.168.1.5", "192.168.31.20"]);
+    }
+
+    #[test]
+    fn virtual_iface_names() {
+        for name in [
+            "vEthernet (Default Switch)",
+            "VMware Network Adapter VMnet1",
+            "VirtualBox Host-Only Network",
+            "docker0",
+            "br-3f2a",
+            "veth12ab",
+            "utun3",
+            "Meta",
+            "ZeroTier One [abc]",
+            "蓝牙网络连接",
+            "wg0",
+        ] {
+            assert!(is_virtual_iface(name), "{name}");
+        }
+        for name in ["以太网", "以太网 2", "WLAN", "Wi-Fi", "eth0", "en0", "wlan0", "enp3s0"] {
+            assert!(!is_virtual_iface(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn selected_iface_persisted() {
+        let db = db();
+        assert!(selected_iface(&db).is_none());
+        set_selected_iface(&db, Some(" 以太网 2 ")).unwrap();
+        assert_eq!(selected_iface(&db).as_deref(), Some("以太网 2"));
+        set_selected_iface(&db, None).unwrap();
+        assert!(selected_iface(&db).is_none());
     }
 
     #[test]

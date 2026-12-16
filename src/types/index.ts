@@ -1798,6 +1798,24 @@ export interface LanSyncStatus {
   lastClientSync: string | null;
   /** 「本机中转」源最近一次同步失败的错误 */
   hostLastError: string | null;
+  /** 本机所有可选的 IPv4 网卡（已按自动模式的推荐顺序排好） */
+  interfaces: LanInterface[];
+  /** 用户指定的网卡名；null = 自动 */
+  selectedIface: string | null;
+  /** 指定的网卡当前不在（拔了网线 / 关了虚拟机），已临时退回自动 */
+  selectedIfaceMissing: boolean;
+}
+
+/** 一块带 IPv4 的网卡，对应 Rust `services::lan_sync::LanInterface` */
+export interface LanInterface {
+  name: string;
+  ip: string;
+  /** 按网卡名判断的虚拟网卡（虚拟机 / WSL / Docker / VPN 等） */
+  isVirtual: boolean;
+  /** 私网地址（10/8、172.16/12、192.168/16） */
+  isPrivate: boolean;
+  /** 出口网卡（默认路由） */
+  isDefaultRoute: boolean;
 }
 
 export interface SyncBackend {
