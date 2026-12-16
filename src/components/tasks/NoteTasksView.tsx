@@ -5,6 +5,8 @@
  * - 勾选 = 改笔记正文那一行的 `[ ]` ↔ `[x]`，保存后写回关联的外部 .md
  * - 点笔记标题跳到笔记；点任务文字跳到笔记并高亮这一句
  *
+ * - 列表 / 看板两种视图（右上角切换，localStorage 记住）；看板见 NoteTasksKanban.tsx
+ *
  * 路由：`/tasks?filter=notes`，入口在待办侧栏「属性 → 笔记任务」。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -12,13 +14,17 @@ import { useNavigate } from "react-router-dom";
 import { App as AntdApp, Button, Checkbox, Empty, Input, Segmented, Spin, theme as antdTheme } from "antd";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { CalendarDays, FileText, RefreshCw, Search } from "lucide-react";
+import { CalendarDays, Columns3, FileText, List, RefreshCw, Search } from "lucide-react";
 
 import { noteTaskApi } from "@/lib/api";
 import { groupNoteTasks } from "@/lib/noteTasks";
 import type { NoteTask } from "@/types";
+import { NoteTasksKanban, loadNoteKanbanMode, type NoteKanbanMode } from "./NoteTasksKanban";
 
 type Scope = "todo" | "all";
+type NoteView = "list" | "kanban";
+
+const VIEW_STORAGE_KEY = "tasks.noteTasksView";
 
 export function NoteTasksView() {
   const navigate = useNavigate();
@@ -26,6 +32,13 @@ export function NoteTasksView() {
   const { token } = antdTheme.useToken();
 
   const [scope, setScope] = useState<Scope>("todo");
+  const [view, setView] = useState<NoteView>(() =>
+    localStorage.getItem(VIEW_STORAGE_KEY) === "kanban" ? "kanban" : "list",
+  );
+  const [kanbanMode, setKanbanMode] = useState<NoteKanbanMode>(loadNoteKanbanMode);
+  /** 看板「按状态」要有「已完成」列，所以必须连已完成的一起拉；其余情况按「未完成 / 全部」 */
+  const statusBoard = view === "kanban" && kanbanMode === "status";
+  const fetchAll = scope === "all" || view === "kanban";
   const [tasks, setTasks] = useState<NoteTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState("");
@@ -36,19 +49,23 @@ export function NoteTasksView() {
   const load = useCallback(async () => {
     const seq = ++seqRef.current;
     try {
-      const list = await noteTaskApi.list(scope === "all");
+      const list = await noteTaskApi.list(fetchAll);
       if (seq === seqRef.current) setTasks(list);
     } catch (e) {
       if (seq === seqRef.current) message.error(`读取笔记任务失败：${e}`);
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [scope, message]);
+  }, [fetchAll, message]);
 
   useEffect(() => {
     setLoading(true);
     void load();
   }, [load]);
+
+  useEffect(() => {
+    localStorage.setItem(VIEW_STORAGE_KEY, view);
+  }, [view]);
 
   // 笔记在编辑器 / 别的窗口保存、外部 md 被重新导入后跟着刷新；回到窗口时也刷一次
   useEffect(() => {
@@ -74,7 +91,18 @@ export function NoteTasksView() {
     };
   }, [load]);
 
+  // 列表视图沿用「未完成 / 全部」；看板拉的是全部，「按笔记」分列时再在组件里按 scope 过滤
   const groups = useMemo(() => groupNoteTasks(tasks, keyword), [tasks, keyword]);
+  const listGroups = useMemo(
+    () =>
+      view === "list" && scope === "todo" && fetchAll
+        ? groupNoteTasks(
+            tasks.filter((t) => !t.checked),
+            keyword,
+          )
+        : groups,
+    [view, scope, fetchAll, tasks, keyword, groups],
+  );
   const openCount = useMemo(() => tasks.filter((t) => !t.checked).length, [tasks]);
 
   async function toggle(t: NoteTask) {
@@ -100,7 +128,7 @@ export function NoteTasksView() {
         n.delete(key);
         return n;
       });
-      window.setTimeout(() => void load(), scope === "todo" && next ? 600 : 0);
+      window.setTimeout(() => void load(), scope === "todo" && !fetchAll && next ? 600 : 0);
     }
   }
 
@@ -121,39 +149,64 @@ export function NoteTasksView() {
           onChange={(e) => setKeyword(e.target.value)}
           style={{ width: 200 }}
         />
-        <Segmented<Scope>
+        {/* 看板按状态分列时两列已经分开了未完成 / 已完成，这个筛选没意义，先藏起来 */}
+        {!statusBoard && (
+          <Segmented<Scope>
+            size="small"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { label: "未完成", value: "todo" },
+              { label: "全部", value: "all" },
+            ]}
+          />
+        )}
+        <Segmented<NoteView>
           size="small"
-          value={scope}
-          onChange={setScope}
+          className="kb-view-seg"
+          value={view}
+          onChange={setView}
           options={[
-            { label: "未完成", value: "todo" },
-            { label: "全部", value: "all" },
+            { value: "list", title: "列表", label: <span className="kb-seg-lb"><List size={13} /><span className="kb-seg-txt">列表</span></span> },
+            { value: "kanban", title: "看板", label: <span className="kb-seg-lb"><Columns3 size={13} /><span className="kb-seg-txt">看板</span></span> },
           ]}
         />
         <Button size="small" type="text" icon={<RefreshCw size={13} />} onClick={() => void load()} title="重新扫描笔记" />
       </div>
       <div style={{ color: token.colorTextTertiary, fontSize: 12, marginBottom: 10 }}>
         自动收集所有笔记里以 <code>- [ ]</code> 开头的行；在这里勾选会同步改动原笔记（关联了外部 md 的也会写回文件）。
+        {statusBoard && "看板里把卡片拖到另一列，等同于勾选 / 取消勾选。"}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto pr-1">
+      <div className={`min-h-0 flex-1 pr-1 ${view === "kanban" ? "flex flex-col overflow-hidden" : "overflow-auto"}`}>
         {loading ? (
           <div className="flex justify-center py-12">
             <Spin />
           </div>
-        ) : groups.length === 0 ? (
+        ) : (view === "kanban" ? groups : listGroups).length === 0 ? (
           <Empty
             style={{ marginTop: 48 }}
             description={
               keyword
                 ? "没有匹配的任务"
-                : scope === "todo"
+                : scope === "todo" && view === "list"
                   ? "笔记里没有未完成的任务。在任意笔记里写一行「- [ ] 要做的事」，这里就会出现"
                   : "笔记里还没有任务"
             }
           />
+        ) : view === "kanban" ? (
+          <NoteTasksKanban
+            groups={groups}
+            mode={kanbanMode}
+            onModeChange={setKanbanMode}
+            onlyOpen={scope === "todo"}
+            pending={pending}
+            onToggle={(t) => void toggle(t)}
+            onOpenNote={(id) => navigate(`/notes/${id}`)}
+            onOpenTask={(t) => navigate(`/notes/${t.note_id}?q=${encodeURIComponent(t.text)}`)}
+          />
         ) : (
-          groups.map((g) => (
+          listGroups.map((g) => (
             <section
               key={g.noteId}
               style={{
