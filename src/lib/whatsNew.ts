@@ -29,6 +29,35 @@ export interface WhatsNewEntry {
 /** 新的在前 */
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "3.9.0",
+    items: [
+      {
+        title: "待办看板：列内拖拽排序、多条置顶",
+        desc: "看板视图里可以在同一列内拖动卡片调整顺序，点卡片上的图钉可把多条待办置顶，顺序会记住。",
+        path: "/tasks",
+      },
+      {
+        title: "笔记任务也有看板了",
+        desc: "待办 → 笔记任务 右上角可切换到看板视图，按状态分列查看笔记里的 - [ ] 任务。",
+        path: "/tasks?filter=notes",
+      },
+      {
+        title: "流程图（Mermaid）预览更好用",
+        desc: "单击流程图选中整块，双击进入源码编辑，选中后可用 Ctrl+C 或右键复制。",
+      },
+      {
+        title: "局域网同步可以指定网卡",
+        desc: "设置 → 同步 → 局域网同步 里可选用哪块网卡，二维码只带所选网卡的地址；虚拟网卡会自动排到后面。",
+        desktopOnly: true,
+      },
+      {
+        title: "一键接入 DeepSeek Harness",
+        desc: "设置里的 MCP 接入页新增 DeepSeek Harness，一键把知识库接给 DeepSeek 使用。",
+        desktopOnly: true,
+      },
+    ],
+  },
+  {
     version: "3.8.0",
     items: [
       {
