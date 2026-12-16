@@ -1,4 +1,22 @@
+---
+name: release-publish
+description: |
+  Tauri 客户端构建、签名、验证与版本分发。
+  触发场景：选择目标、打包前检查、验证产物、按项目渠道发布。
+  触发词：发版、打包、构建、release、签名、平台测试
+---
+
 # 发布更新
+
+<!-- tauri-targets:begin -->
+保留本机 Windows 签名流程，Android 从实际工程核对，不假设存在 mobile-tauri 子目录。
+
+先读 `selfhosted-runner`，逐产品和架构选择构建与测试环境。Windows 和 Android APK 优先本地。Linux、macOS 仅在用户为该目标明确配置并启用时才用自托管构建机，未配置沿用原流程。iOS 仅在有目标且获授权时用合适的 Mac 核对 Xcode、测试、签名和分发。
+
+本机是 Mac 时优先本机测试，否则使用用户为该项目配置并授权的 Mac。测试机和构建机独立选择。没有兼容设备或连接失败时记录未测项，不能用交叉编译成功代替实测。
+
+以下按所选目标执行。仅在选中对应 CI 时执行推标签触发、等待、下载和切换执行器的步骤。纯本地构建跳过这些步骤，使用项目已有脚本和签名工具。混合构建先检查触发范围，按同一版本和提交合并已验证产物。缺少必需签名或目标时停止对应发布。试包不发布。旧示例中的仓库、账号和渠道只适用于项目已启用的方案。
+<!-- tauri-targets:end -->
 
 ## 概述
 
@@ -15,7 +33,7 @@ CI：构建 Windows + macOS + Linux 安装包 → 上传到 GitHub Release（草
 > **关键原则**：CI 构建完成前，**不要推送任何内容到 release 仓库**。
 > README 更新、产物下载、update.json 生成在获得产物后一次性完成并推送。
 
-> **本地不需要执行 `pnpm tauri build`**。CI 负责构建和签名。
+> 仅当该目标交由 CI 构建时跳过本地打包，验收时仍需核实实际签名。
 > CI 构建完成后，**Claude 通过 GitHub API 自动下载 draft release 的 assets**（路线 A 走 Sigil，路线 B 走 `gh`），
 > 全程不需要用户手动下载（v1.8.1 起验证可行）。
 
@@ -1044,6 +1062,19 @@ App 的 `check_mobile_update` 命令（`src-tauri/src/commands/mobile_update.rs`
 Tauri 把 Android `versionCode` 从 `version` 推导（`major*1000000 + minor*1000 + patch`，例 0.1.0→1000、0.2.0→2000）。
 只要移动版本号一直往上走就没问题。**永远不要把移动版本号往回调**（versionCode 倒退 → 用户装不上，报 `INSTALL_FAILED_VERSION_DOWNGRADE`）。
 
+
+### 自托管 Mac（MAC_RUNNER）
+
+macOS 是托管机里最贵的（分钟数 10 倍计）。有自己的 Mac 时，可以把 mac 两个架构放到它上面构建：
+
+- **开关**：源码仓（或所在组织）的 Actions 变量 `MAC_RUNNER`，值是 runs-on 标签的 JSON 数组，如 `["self-hosted","macOS","X64"]`。没设就是模板里的托管机，行为不变。是否启用以目标仓库实际生效的变量为准，别从别的项目推断。
+- **runner 注册在哪**：个人账号只能给单个仓库注册 runner。多个私有仓库共用一台 Mac，要把仓库放进同一个 GitHub 组织，注册**组织级** runner，组织里的仓库设好 `MAC_RUNNER` 就能用。转移仓库进组织时 secrets、变量都跟着走。自托管机不耗 Actions 额度，也就不用为 mac 切备用账号。
+- **Intel Mac 出 arm64 包**：矩阵里 aarch64 项带 `--target aarch64-apple-darwin`，就是交叉编译；sidecar 也要按同一 target 编。
+- **dmg**：runner 是后台服务，没有控制 Finder 的权限，tauri 打 dmg 时的 Finder 排版 AppleScript 会报 `AppleEvent 已超时 (-1712)`，`bundle_dmg.sh` 失败。模板在 tauri-action 的 env 里设 `CI: 'true'` 和 `TAURI_BUNDLER_DMG_IGNORE_CI`（自托管 Mac 为 `false`），tauri 就会加 `--skip-jenkins` 跳过排版。两个都要给：tauri-action 默认把后者设成 `true`，自托管机又没有托管镜像自带的 `CI=true`。
+- **签名公证**照常由 tauri-action 用 `APPLE_*` secrets 完成（临时 keychain，不写用户钥匙串）。验收仍看日志里两个架构各一条 `Notarizing ... Accepted`。
+- **先试再发**：第一次在某个仓库启用，先跑一次 `test_build=true, platforms=macos`，两个架构都绿再推 tag。runner 在不在线：`GET /orgs/<org>/actions/runners`（仓库级则 `/repos/<owner>/<repo>/actions/runners`）看 `status`。
+- 注册、下线 runner 和构建机代理见 `selfhosted-runner` 技能（项目里有的话）。
+
 ---
 
 ## 密钥管理
@@ -1159,7 +1190,7 @@ downloads/                              ← Bucket 根（与 aicoder 共享）
 
 ---
 
-## 附录：本地构建（仅在 CI 不可用时使用）
+## 附录：本地构建与签名
 
 ### Windows 环境变量设置注意事项
 

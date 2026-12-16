@@ -14,6 +14,12 @@ description: |
 
 # Tauri 测试开发
 
+<!-- tauri-targets:begin -->
+保留本机 Windows 签名流程，Android 从实际工程核对，不假设存在 mobile-tauri 子目录。
+
+本机是 Mac 时优先本机测试，否则使用用户为该项目配置并授权的 Mac。测试机和构建机独立选择。没有兼容设备或连接失败时记录未测项，不能用交叉编译成功代替实测。 按 `selfhosted-runner` 的 macOS 实机测试流程核对包、权限和运行架构。分别记录本机、远程、模拟器与真机结果。
+<!-- tauri-targets:end -->
+
 ## 测试策略
 
 ```

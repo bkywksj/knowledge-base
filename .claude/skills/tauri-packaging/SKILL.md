@@ -16,6 +16,14 @@ description: |
 
 # Tauri 打包与分发
 
+<!-- tauri-targets:begin -->
+保留本机 Windows 签名流程，Android 从实际工程核对，不假设存在 mobile-tauri 子目录。
+
+先读 `selfhosted-runner`，逐产品和架构选择构建与测试环境。Windows 和 Android APK 优先本地。Linux、macOS 仅在用户为该目标明确配置并启用时才用自托管构建机，未配置沿用原流程。iOS 仅在有目标且获授权时用合适的 Mac 核对 Xcode、测试、签名和分发。
+
+本机是 Mac 时优先本机测试，否则使用用户为该项目配置并授权的 Mac。测试机和构建机独立选择。没有兼容设备或连接失败时记录未测项，不能用交叉编译成功代替实测。 按平台检查原生签名、更新签名、安装和重启。仅在项目已启用对应 CI 时使用下文 CI 示例。
+<!-- tauri-targets:end -->
+
 > **本项目同时支持桌面端 + 移动端**：桌面三平台靠 `pnpm tauri build`，Android 靠 `pnpm tauri android build`，iOS 靠 `pnpm tauri ios build`（需 macOS）。
 > 移动端踩坑较多，单独看下方「移动端打包」章节。
 
@@ -371,7 +379,7 @@ src-tauri/tauri.android.conf.json: "version": "0.1.0"
 
 ---
 
-## CI 自动构建（推荐）
+## CI 自动构建（按项目启用）
 
 - **桌面三平台**：`.github/workflows/release.yml`，推送 `v*.*.*` Tag 后自动构建 Windows/macOS/Linux 安装包。用 `/release` 命令一键发布，详见 `release-publish` 技能。
 - **Android**：`.github/workflows/android.yml` —— 触发方式：`workflow_dispatch`（手动，可选 debug / release）或推 `mobile-v*.*.*` tag（**普通 push 到 master 不触发**；前缀 `mobile-` 与桌面 `v*.*.*` 区分，互不打架）：

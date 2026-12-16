@@ -14,6 +14,12 @@ description: |
 
 # Tauri 应用自动更新
 
+<!-- tauri-targets:begin -->
+保留本机 Windows 签名流程，Android 从实际工程核对，不假设存在 mobile-tauri 子目录。
+
+按 `selfhosted-runner` 核对实际启用的产品、平台和架构。本地与 CI 产物分别验版本、提交、摘要和对应更新签名。沿用本项目清单格式，不能为跳过的平台填写伪造地址或覆盖其他渠道。移动端沿用独立更新协议。
+<!-- tauri-targets:end -->
+
 ## 安装
 
 ```toml
