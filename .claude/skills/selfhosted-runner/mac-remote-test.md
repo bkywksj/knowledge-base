@@ -7,10 +7,18 @@
 
 ## 1. 选路
 
-| 场景 | 走法 |
+**默认走 1A。** 只要是在验证代码改动（修 bug、做功能、Mac 适配），不管改动推没推送，都走 1A。「改动已经推到远端」**不是**走 CI 的理由。
+
+只有下面几种情况才走 1B：
+
+- 发版前验收，或者用户点名要测 CI / Release 出的正式包；
+- 要验证的就是打包本身：公证、`.dmg` / `.pkg` 安装包、entitlements、应用内升级、CI 工作流改动；
+- 这个项目在 Mac 上还没有 1A 脚本，而且现在补不起来（缺工具链等）。这时先告诉用户原因，再走 1B。
+
+| 走法 | 内容 |
 |---|---|
-| 改 bug、反复试 | **1A 快速迭代**：补丁 + Mac 增量编译 + Developer ID 签名，几秒到几分钟一轮。不推送，不打 CI 包 |
-| 发版前验收、测已发版本、要交给用户的包 | **1B CI 正式包**（签名 + 公证） |
+| **1A 快速迭代** | 补丁 + Mac 增量编译 + Developer ID 签名，几秒到几分钟一轮。不为测试推送，不打 CI 包 |
+| **1B CI 正式包** | CI 签名 + 公证，一轮 30 分钟以上（还要排队） |
 
 ### 1A. 快速迭代（补丁 + 增量编译）
 
@@ -30,7 +38,7 @@ Mac 上的目录（按框架和项目分，和 Windows 一一对应）：
 
 每一轮：
 
-1. Windows 上导出改动：`git diff <基准提交> > <日期-序号>.patch`（包含没提交的改动）。Mac 上没有这个基准提交时（还没推送），再用 `git bundle create <名>.bundle <基准分支>` 一起传。
+1. Windows 上导出改动：`git diff <基准提交> > <日期-序号>.patch`（包含没提交的改动）。Mac 上的源码目录不联网拉代码，Mac 上没有这个基准提交时，再用 `git bundle create <名>.bundle <基准分支>` 一起传（改动已推送也一样）。
 2. 用 Reeve 的 `sftp_upload` 传到 Mac 的 `~/dev/patches/<项目>/`。
 3. Mac 上跑 `~/dev/bin/<项目>-build.sh [--base <bundle 或提交>] <补丁...>`，再跑 `~/dev/bin/<项目>-install.sh`。
 4. 按第 4 节测。没过就在 Windows 改完再来一轮；过了，从 Windows 用 sigil 推送一次。不用每试一次就推一次、打一次包。
@@ -40,7 +48,7 @@ Mac 上的目录（按框架和项目分，和 Windows 一一对应）：
 - **签名**：用 Mac 专用钥匙串里的 Developer ID 证书，和 CI 正式包是同一个签名身份，不公证。这样替换后屏幕录制、辅助功能授权不会丢。签名前先把专用钥匙串加回搜索列表（CI 跑完会清掉搜索链）。不用临时签名，否则每换一次包授权就失效。
 - **工具链**沿用打包机现有的（Qt 可只读用 runner 工作目录里那份），不另装。**不往 `~/actions-runner*/_work` 写任何东西**，免得和 CI 互相覆盖。
 - Mac 上不配 Git 账号、不推送。万一要在 Mac 上临时改，导出补丁，经 Reeve 下载回 Windows，打上补丁后照常提交。
-- 项目还没有 build / install 脚本时，照已有项目的脚本（如 `~/dev/bin/agileshot-build.sh`）写一份。Qt 用 CMake 增量编译加 macdeployqt；Tauri 用 `pnpm tauri build --bundles app`，`CARGO_TARGET_DIR` 指向 `~/dev/build/tauri/<项目>`。`src/` 首次用 bundle 初始化。
+- 项目还没有 build / install 脚本时，先照已有项目的脚本（如 `~/dev/bin/agileshot-build.sh`）写一份，首轮编译慢，之后就快了。Qt 用 CMake 增量编译加 macdeployqt；Tauri 用 `pnpm tauri build --bundles app`，`CARGO_TARGET_DIR` 指向 `~/dev/build/tauri/<项目>`。`src/` 首次用 bundle 初始化。
 - 快速迭代的包只用于自测，不能代替发版验收，也不交给用户。
 
 ### 1B. CI 正式包
@@ -62,8 +70,8 @@ Mac 上的目录（按框架和项目分，和 Windows 一一对应）：
 ## 2. 找测试机，选测试方式
 
 1. **找机器**：用 Reeve 的 `list_servers` 找系统为 Darwin、项目记忆里登记为测试机的那台。没连 Reeve，或没有登记的 Mac，就告诉用户、记为未测，停下。不凭 Reeve 列表自己挑机器。
-2. **查 AgileShot**（每个会话查一次）：
-   - 工具清单里有绑在这台 Mac 上的 AgileShot 工具（Reeve 转出的 `x_<名>__permissions_status`、`x_<名>__screenshot_fullscreen` 等）：调 `permissions_status` 和 `get_screen_info`，通了走 **A**。不通就按报错请用户在 Mac 上处理（鼠键授权、录屏或辅助功能权限、主程序没开）。
+2. **查 AgileShot**（每个会话查一次，只看正式版 Reeve）：
+   - Reeve 转出的工具（直连，或经智码 `call_local_mcp` 转接的 `reeve`）里，有绑在这台 Mac 上的 AgileShot 工具（`x_<名>__permissions_status`、`x_<名>__screenshot_fullscreen` 等）：调 `permissions_status` 和 `get_screen_info`，通了走 **A**。不通就按报错请用户在 Mac 上处理（鼠键授权、录屏或辅助功能权限、主程序没开）。
    - 没有这些工具：用 `ssh_exec` 跑 `ls /Applications/*.app/Contents/MacOS/agileshot-mcp ~/Applications/*.app/Contents/MacOS/agileshot-mcp`。
      - 装了：请用户在 Reeve「外部 MCP → 经 SSH 在服务器上运行」里选这台 Mac，点「自动查找 AgileShot」，复核时点「应用推荐设置」，然后重新查。
      - 没装：先看项目记忆里这台 Mac 有没有「装 / 不装 AgileShot」的记录。没有就问用户一次要不要装，答案按机器记进记忆，以后不再问。同意装：下载 AgileShot 最新 Release 的 Mac 包传上去，用户在 Mac 上装好、授权后重新查。不装：走 **B**。
