@@ -1,5 +1,5 @@
 import { Tooltip, theme as antdTheme } from "antd";
-import { NotebookText, Folder as FolderIcon, Link as LinkIcon, Clock } from "lucide-react";
+import { NotebookText, Folder as FolderIcon, Link as LinkIcon, Clock, Pin } from "lucide-react";
 import type { Task } from "@/types";
 
 interface Props {
@@ -7,19 +7,26 @@ interface Props {
   onToggle: (t: Task) => void;
   onClick: (t: Task) => void;
   onDragStart?: (t: Task) => void;
+  onDragEnd?: (t: Task) => void;
   compact?: boolean;
+  /** 是否置顶（看板用）；传了 onTogglePin 才显示置顶按钮 */
+  pinned?: boolean;
+  onTogglePin?: (t: Task) => void;
 }
 
 /** 看板 / 日历 共用的任务卡片 */
-export function TaskCard({ task, onToggle, onClick, onDragStart, compact }: Props) {
+export function TaskCard({
+  task,
+  onToggle,
+  onClick,
+  onDragStart,
+  onDragEnd,
+  compact,
+  pinned,
+  onTogglePin,
+}: Props) {
   const { token } = antdTheme.useToken();
   const done = task.status === 1;
-  const priorityColor =
-    task.priority === 0
-      ? token.colorError
-      : task.priority === 1
-        ? token.colorPrimary
-        : token.colorTextQuaternary;
 
   return (
     <div
@@ -29,12 +36,12 @@ export function TaskCard({ task, onToggle, onClick, onDragStart, compact }: Prop
         e.dataTransfer.setData("text/plain", String(task.id));
         onDragStart?.(task);
       }}
+      onDragEnd={() => onDragEnd?.(task)}
       onClick={() => onClick(task)}
-      className="group rounded-md border p-2 cursor-pointer transition"
+      className="group relative rounded-md border p-2 cursor-pointer transition"
       style={{
         background: token.colorBgContainer,
         borderColor: token.colorBorderSecondary,
-        borderLeft: `3px solid ${priorityColor}`,
         opacity: done ? 0.5 : 1,
       }}
       onMouseEnter={(e) => {
@@ -69,10 +76,31 @@ export function TaskCard({ task, onToggle, onClick, onDragStart, compact }: Prop
             style={{
               textDecoration: done ? "line-through" : "none",
               color: done ? token.colorTextTertiary : token.colorText,
+              // 给右上角置顶按钮留位置，避免长标题被遮住
+              paddingRight: onTogglePin ? 16 : 0,
             }}
           >
             {task.title}
           </div>
+          {onTogglePin && (
+            <Tooltip title={pinned ? "取消置顶" : "置顶到列首"}>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTogglePin(task);
+                }}
+                className={`absolute top-1 right-1 rounded p-0.5 cursor-pointer transition ${
+                  pinned ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                }`}
+                style={{
+                  color: pinned ? token.colorPrimary : token.colorTextTertiary,
+                  background: token.colorBgContainer,
+                }}
+              >
+                <Pin size={12} style={{ fill: pinned ? token.colorPrimary : "none" }} />
+              </button>
+            </Tooltip>
+          )}
           {!compact && task.due_date && (
             <div
               className="flex items-center gap-0.5 mt-1 text-[10px]"
