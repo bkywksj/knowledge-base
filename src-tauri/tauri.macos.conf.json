@@ -3,16 +3,19 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "知识库",
-        "width": 1230,
+        "width": 1524,
         "height": 830,
-        "minWidth": 900,
-        "minHeight": 600,
+        "minWidth": 1080,
+        "minHeight": 640,
         "center": true,
         "decorations": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "dragDropEnabled": false
+        "trafficLightPosition": { "x": 16, "y": 21 },
+        "dragDropEnabled": false,
+        "visible": false
       }
     ]
   },
