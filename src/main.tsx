@@ -9,6 +9,10 @@ import { RootErrorBoundary } from "@/components/ui/RootErrorBoundary";
 import { loadThemeFromStore, useAppStore } from "@/store";
 import { loadHomeWidgetPrefs } from "@/store/homeWidgets";
 import "./styles/global.css";
+import { installNoAutocorrect } from "./lib/no-autocorrect";
+
+// macOS 的 WKWebView 会把输入框里的 root 自动纠正成 Root：全站输入框统一关掉（原因与实测见 lib/no-autocorrect.ts）
+installNoAutocorrect();
 
 // 只有主窗口才需要走"启动锁"门禁；子窗口（quick-add / 紧急提醒 / pop-out 等）
 // 都是从已解锁的会话里派生出来的，不重复拦截。label 取不到时按主窗处理（保守不漏挡）。
