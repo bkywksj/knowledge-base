@@ -81,6 +81,15 @@ Mac 上的目录（按框架和项目分，和 Windows 一一对应）：
 - `.dmg` 用 `hdiutil attach` 挂载后拷出 `.app`；`.app.tar.gz` 直接 `tar xzf`；`.pkg` 要管理员权限，请用户装。放到测试目录即可，不必进「应用程序」。已有同名应用时先改名备份，别直接覆盖。
 - 启动前跑 `codesign --verify --deep --strict <app>` 和 `spctl -a -vv <app>`，记下签名、公证结果。
 - 已装过正式版时，先备份数据目录（`~/Library/Application Support/<identifier>`，Qt 应用还有 `~/Library/Preferences/<域名>.plist`），改名加 `-bak`，测完按需还原。别动用户自己的数据。
+- **发版验收查全部二进制**：挂载 DMG 后，对包内每个 Mach-O（可执行文件、`.dylib`、framework、sidecar）查 `lipo -archs` 和 `otool -l` 里 `LC_BUILD_VERSION` 的 `minos`：架构要和包名一致，最低系统版本不能高于项目下限。只看主程序会漏掉依赖。建议在 Mac 上放一个固定的验收脚本（签名、公证、Gatekeeper、架构、minos 一次查完），脚本位置记进项目记忆。
+- **用户要求装成正式版**（替换 `/Applications` 里那份，不是测试）时按这个顺序做：
+  1. 核对 DMG 的 sha256 与验收过的那份一致。
+  2. 按上一条备份数据目录。
+  3. 退出旧版，以进程是否还在为准（见第 5 节 -128）。等十几秒仍在才 `pkill -TERM` 主程序，不碰其他进程。
+  4. 旧包移到 `~/dev/stage/<项目>-<旧版本>-backup.app`，不删，回退时移回去。
+  5. 用 `ditto` 从 DMG 拷入 `/Applications`（保留签名和公证票据），装好后在原位重跑 `codesign --verify --deep --strict` 和 `spctl -a -vv`。
+  6. `open` 启动，确认进程起来并持续运行，删掉传上去的临时 DMG。
+  7. 告诉用户：备份放在哪、哪些旧子进程还在（见第 5 节）。
 
 ## 4. 逐项验证
 
@@ -119,6 +128,8 @@ Mac 上的目录（按框架和项目分，和 Windows 一一对应）：
 - Qt：没装中文翻译（`qtbase_zh_CN.qm`）时标准对话框和右键菜单是英文；`QSettings` 在 Mac 写 plist 不写注册表；macdeployqt 后再往包里加文件要重新签名；CMake 自动重新配置可能把已剔掉的链接参数带回来，脚本里每次都重新 configure。
 - 往 `.app` 里写文件（pip 装包、生成缓存）会破坏签名，正式包会被系统拦。运行时数据要写到应用数据目录。
 - 只有 Windows 的能力（便携运行时下载、Windows 专用 DLL）在 Mac 上要隐藏入口或换实现，别让按钮点了才报错。
+- **`osascript … to quit` 报 -128「用户已取消」**：应用可能已经退出，只是 AppleScript 回执被取消。不要据此判定失败，也不要直接强杀，以 `pgrep` 查主程序进程为准。
+- **换包后旧的子进程还在**：MCP 服务、sidecar 这类由别的客户端（Reeve、Claude 等，常经 SSH）拉起的进程不会随主程序重启，还在跑旧二进制，有的路径指向已删除或已改名的旧 `.app`。这些进程不归你管，不要杀，请用户在客户端里重连。包名或路径改过的，提醒用户把客户端里配置的路径改成新路径。
 - 测试机是 Intel 时只能实测 x86_64 包；arm64 包是交叉编译出来的，只证明能编，报告里写「arm64 未实测」。
 
 ## 6. 交付
