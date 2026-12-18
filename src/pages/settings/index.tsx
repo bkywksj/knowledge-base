@@ -3675,8 +3675,17 @@ function DesktopSettingsPage() {
             label={
               <div className="flex items-center justify-between w-full">
                 <span>模板内容</span>
-                <span style={{ fontSize: 12, color: "var(--ant-color-text-tertiary)", fontWeight: "normal" }}>
-                  可用变量：{"{{date}} / {{time}} / {{datetime}} / {{weekday}} / {{year}} / {{month}} / {{day}} / {{title}}"}
+                <span
+                  style={{ fontSize: 12, color: "var(--ant-color-text-tertiary)", fontWeight: "normal", cursor: "help" }}
+                  title={
+                    "自定义日期格式 {{date:格式}}，例如：\n" +
+                    "{{date:YYYY年M月D日 dddd}} → 2026年3月8日 星期日\n" +
+                    "{{date:YYYY/MM/DD}} → 2026/03/08\n" +
+                    "{{date:HH:mm:ss}} → 09:05:07\n" +
+                    "记号：YYYY/YY 年，MM/M 月，DD/D 日，HH/H 时，mm/m 分，ss/s 秒，dddd 星期一，ddd 周一；[文字] 原样输出"
+                  }
+                >
+                  可用变量：{"{{date}} / {{time}} / {{datetime}} / {{weekday}} / {{year}} / {{month}} / {{day}} / {{title}} / {{date:格式}}（悬停看写法）"}
                 </span>
               </div>
             }

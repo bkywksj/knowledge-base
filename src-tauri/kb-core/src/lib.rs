@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex};
 
 pub mod discovery;
 pub mod plain_text;
+pub mod template_vars;
 
 use anyhow::{Context, Result};
 use rmcp::{
@@ -2431,30 +2432,10 @@ fn create_note_from_template(
     Ok((id, final_title))
 }
 
-/// 渲染笔记模板内的 `{{date}}` / `{{weekday}}` 等占位符。
-/// 与主 crate `services/template.rs::render_variables` 保持一致 —— kb-core 不依赖
-/// 主 crate，所以这里独立维护一份；改一边记得改另一边。
+/// 渲染笔记模板内的 `{{date}}` / `{{date:YYYY年M月D日}}` 等占位符。
+/// 实现在 [`template_vars`]，主应用也调同一份，两边不会再走样。
 fn render_template_vars(content: &str, title: &str) -> String {
-    use chrono::{Datelike, Local};
-    let now = Local::now();
-    let weekday = match now.weekday() {
-        chrono::Weekday::Mon => "星期一",
-        chrono::Weekday::Tue => "星期二",
-        chrono::Weekday::Wed => "星期三",
-        chrono::Weekday::Thu => "星期四",
-        chrono::Weekday::Fri => "星期五",
-        chrono::Weekday::Sat => "星期六",
-        chrono::Weekday::Sun => "星期日",
-    };
-    content
-        .replace("{{datetime}}", &now.format("%Y-%m-%d %H:%M").to_string())
-        .replace("{{date}}", &now.format("%Y-%m-%d").to_string())
-        .replace("{{time}}", &now.format("%H:%M").to_string())
-        .replace("{{year}}", &now.format("%Y").to_string())
-        .replace("{{month}}", &now.format("%m").to_string())
-        .replace("{{day}}", &now.format("%d").to_string())
-        .replace("{{weekday}}", weekday)
-        .replace("{{title}}", title)
+    template_vars::render_now(content, title)
 }
 
 /// 把回收站里的笔记还原（is_deleted: 1 → 0）。

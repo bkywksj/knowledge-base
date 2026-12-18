@@ -1351,6 +1351,9 @@ export const templateApi = {
       title,
       folderId: folderId ?? null,
     }),
+  /** 把已有笔记另存为模板（正文原样拷贝；加密笔记后端会拒绝） */
+  createFromNote: (noteId: number, name: string, description?: string) =>
+    invoke<NoteTemplate>("create_template_from_note", { noteId, name, description }),
   /** 仅渲染模板内容（不落库）：用于"日记默认模板"等把文本灌入已有编辑器的场景。
    *  forDate（YYYY-MM-DD）让 `{{date}}/{{weekday}}` 锁定到该日期 —— 翻历史日记套模板用。 */
   renderContent: (templateId: number, title?: string, forDate?: string) =>

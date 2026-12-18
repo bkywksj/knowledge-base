@@ -1695,6 +1695,7 @@ pub fn run() {
             commands::template::update_template,
             commands::template::delete_template,
             commands::template::create_note_from_template,
+            commands::template::create_template_from_note,
             commands::template::render_template_content,
             // Excel / ODS / CSV 导入为笔记（仅桌面端，依赖 calamine）
             #[cfg(desktop)]

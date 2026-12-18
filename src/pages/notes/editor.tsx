@@ -44,6 +44,7 @@ import {
   editorDomToSelfContainedHtml,
 } from "@/lib/printNote";
 import { VaultModal } from "@/components/vault/VaultModal";
+import { SaveAsTemplateModal } from "@/components/SaveAsTemplateModal";
 import { useVaultGate } from "@/components/vault/useVaultGate";
 import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -809,6 +810,8 @@ function DesktopNoteEditorPage() {
 
   // 导出菜单受控状态：让 Ctrl+Shift+E 可以唤起这个 Dropdown
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  // 导出菜单「另存为模板…」弹窗
+  const [saveTplOpen, setSaveTplOpen] = useState(false);
 
   // 大纲：editor 实例（来自 TiptapEditor 的 onEditorReady 回调）+ 滚动容器 ref
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2606,6 +2609,14 @@ function DesktopNoteEditorPage() {
                         label: "导出为 PDF (旧版排版)",
                         onClick: () => void handleExportPdf(),
                       },
+                      { type: "divider" },
+                      {
+                        // 加密笔记库里是密文，后端也会拒；这里直接置灰省得用户点了才报错
+                        key: "save-as-template",
+                        label: note?.is_encrypted ? "另存为模板…（加密笔记不可用）" : "另存为模板…",
+                        disabled: !noteId || !!note?.is_encrypted,
+                        onClick: () => setSaveTplOpen(true),
+                      },
                     ],
                   }}
                 >
@@ -3277,6 +3288,16 @@ function DesktopNoteEditorPage() {
         open={aiDrawerOpen}
         onClose={() => setAiDrawerOpen(false)}
         pendingSelection={aiSelection}
+      />
+
+      <SaveAsTemplateModal
+        noteId={saveTplOpen && noteId ? noteId : null}
+        defaultName={title}
+        beforeSave={async () => {
+          // 未保存的改动先落库，否则后端从库里拷到的是旧正文
+          if (dirty && !(await handleSave(true))) throw new Error("笔记保存失败");
+        }}
+        onClose={() => setSaveTplOpen(false)}
       />
 
       <VaultModal

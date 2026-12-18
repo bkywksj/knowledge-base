@@ -88,6 +88,7 @@ import { parseEmojiPrefix } from "@/lib/treeIcons";
 import { NewNoteButton } from "@/components/NewNoteButton";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { TemplatePickerModal } from "@/components/TemplatePickerModal";
+import { SaveAsTemplateModal } from "@/components/SaveAsTemplateModal";
 import { NoteComparePicker } from "@/components/editor/NoteComparePicker";
 import {
   targetFromSidebarKey,
@@ -639,6 +640,8 @@ export function NotesPanel() {
 
   // 右键"与另一篇笔记对比…"：第一篇笔记 id；null = 未打开
   const [compareFirstNoteId, setCompareFirstNoteId] = useState<number | null>(null);
+  // 右键「另存为模板…」的目标笔记（null = 弹窗关闭）
+  const [saveTplTarget, setSaveTplTarget] = useState<{ id: number; name: string } | null>(null);
 
   // 外部点击 / Esc 关闭由 ContextMenuOverlay 内部自管，无需在此挂监听
 
@@ -2015,6 +2018,16 @@ export function NotesPanel() {
           onClick: () => {
             close();
             void exportNoteAsHtml(noteId, name);
+          },
+        },
+        {
+          // 写好的笔记想反复套用：以前只能去设置页新建空白模板再粘贴，这里一步存成模板
+          key: "save-as-template",
+          icon: <LayoutTemplate size={14} />,
+          label: "另存为模板…",
+          onClick: () => {
+            close();
+            setSaveTplTarget({ id: noteId, name });
           },
         },
         { type: "divider" },
@@ -3588,6 +3601,13 @@ export function NotesPanel() {
         open={templatePickerFolder !== null}
         folderId={templatePickerFolder}
         onClose={() => setTemplatePickerFolder(null)}
+      />
+
+      {/* 右键"另存为模板…" */}
+      <SaveAsTemplateModal
+        noteId={saveTplTarget?.id ?? null}
+        defaultName={saveTplTarget?.name}
+        onClose={() => setSaveTplTarget(null)}
       />
 
       {/* 右键"与另一篇笔记对比…" */}

@@ -40,6 +40,24 @@ pub fn delete_template(state: tauri::State<'_, AppState>, id: i64) -> Result<(),
     TemplateService::delete(&state.db, id).map_err(|e| e.to_string())
 }
 
+/// 把已有笔记另存为模板（笔记右键菜单 / 编辑器导出菜单「另存为模板…」）。
+/// 正文原样拷贝，加密笔记会被拒绝；description 不传按空串。
+#[tauri::command]
+pub fn create_template_from_note(
+    state: tauri::State<'_, AppState>,
+    note_id: i64,
+    name: String,
+    description: Option<String>,
+) -> Result<NoteTemplate, String> {
+    TemplateService::create_from_note(
+        &state.db,
+        note_id,
+        &name,
+        description.as_deref().unwrap_or(""),
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// 仅渲染模板内容（不落库），供"每日笔记默认模板"等场景在 UI 侧把渲染后的
 /// 文本灌入编辑器使用。
 ///
