@@ -79,6 +79,7 @@ import { EditorHighlightShortcutRow } from "@/components/settings/EditorHighligh
 import { MCPServerSection } from "@/components/settings/MCPServerSection";
 import { OcrSection } from "@/components/settings/OcrSection";
 import { ReminderSoundSection } from "@/components/settings/ReminderSoundSection";
+import { WhatsNewToggleRow } from "@/components/settings/WhatsNewToggleRow";
 import TaskRecognizeModeRow from "@/components/settings/TaskRecognizeModeRow";
 import { SnapshotSection } from "@/components/settings/SnapshotSection";
 import { WebClipJinaKeySetting } from "@/components/settings/WebClipJinaKeySetting";
@@ -1619,6 +1620,7 @@ function DesktopSettingsPage() {
             onChange={handleStartMinimizedToggle}
           />
         </div>
+        <WhatsNewToggleRow />
         <div
           className="py-1 mt-2"
           style={{ borderTop: "1px solid var(--ant-color-border-secondary, #f0f0f0)", paddingTop: 12 }}
