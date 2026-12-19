@@ -5371,6 +5371,20 @@ body.sidebar-resizing .kb-panel-resizer {
   -webkit-backdrop-filter: blur(6px);
 }
 
+/* Linux（WebKitGTK）关闭全部毛玻璃：N 卡等环境下 WebKitGTK 常退回 CPU 绘制，
+   backdrop-filter 每帧软件重算，点菜单 / 开弹窗都一卡一卡（QQ 群反馈 2026-12-18）。
+   html.kb-linux 由 main.tsx 按 UA 打上。
+   放进独立 @layer 是有意为之：themes.css 自定义背景那批规则是「未分层 + !important + 高优先级选择器」，
+   普通选择器压不住；按层叠规则，分层里的 !important 优先于未分层的 !important，与选择器优先级无关。 */
+@layer kb-linux-perf {
+  html.kb-linux *,
+  html.kb-linux *::before,
+  html.kb-linux *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
 /* ═══════════════════════════════════════════════════════════
    弹窗统一限高：antd 6 的 Modal 默认不限高，内容一长（如待办详情里贴了大段日志）
    整个弹窗会撑出屏幕、底部按钮够不着。这里给所有弹窗兜底：

@@ -14,6 +14,13 @@ import { installNoAutocorrect } from "./lib/no-autocorrect";
 // macOS 的 WKWebView 会把输入框里的 root 自动纠正成 Root：全站输入框统一关掉（原因与实测见 lib/no-autocorrect.ts）
 installNoAutocorrect();
 
+// Linux 桌面（WebKitGTK）打标记：global.css 据此关掉所有 backdrop-filter 毛玻璃。
+// 起因（QQ 群反馈 2026-12-18）：Ubuntu + NVIDIA 上点什么都一卡一卡，WebKitGTK 在 N 卡闭源驱动下
+// 常退回 CPU 绘制，模糊滤镜每帧都要软件重算。Android 的 UA 也含 Linux，要排除。
+if (typeof navigator !== "undefined" && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)) {
+  document.documentElement.classList.add("kb-linux");
+}
+
 // 只有主窗口才需要走"启动锁"门禁；子窗口（quick-add / 紧急提醒 / pop-out 等）
 // 都是从已解锁的会话里派生出来的，不重复拦截。label 取不到时按主窗处理（保守不漏挡）。
 const IS_MAIN_WINDOW = (() => {

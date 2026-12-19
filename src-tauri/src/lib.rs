@@ -542,6 +542,14 @@ pub fn run() {
     #[cfg(desktop)]
     crash_handler::install(early_app_data_dir().join("crash"));
 
+    // Linux WebKitGTK 2.42+ 默认走 DMA-BUF 渲染器，在 NVIDIA 闭源驱动 / 部分 Wayland /
+    // 虚拟机上会退化成极慢的路径：点菜单、切面板一卡一卡。Tauri 官方文档推荐关掉它。
+    // 必须在 GTK/WebKit 初始化前设置；用户自己显式设过就尊重用户的值。
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     // 桌面端早期路径：单实例守护 + .md 投递（移动端无此概念，整段跳过）
     #[cfg(desktop)]
     let lock_prefix = if cfg!(debug_assertions) { "dev-" } else { "" };
