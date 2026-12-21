@@ -78,7 +78,11 @@ impl PdfService {
             )));
         }
         let raw = extract_text_with_repair(source)?;
-        Ok(normalize_text(&raw))
+        let text = normalize_text(&raw);
+        if text.trim().is_empty() {
+            return Err(AppError::Custom(NO_TEXT_LAYER_MSG.into()));
+        }
+        Ok(text)
     }
 
     pub fn pdfs_dir(app_data_dir: &Path) -> PathBuf {
@@ -333,10 +337,10 @@ fn extract_text_with_repair(source: &Path) -> Result<String, AppError> {
                 Ok(t)
             }
             Ok(_) => {
+                // 纯图片扫描件：返回空文本而不是报错，交给调用方判断——
+                // import_one 会走「扫描件 → 本地 OCR」分支；直接报错会让 OCR 重试永远走不到。
                 log::warn!("PDFium 抽取返回空文本（可能是扫描件 / 无文本层）");
-                Err(AppError::Custom(
-                    "PDF 无文本层（可能是纯图片扫描件），请先 OCR 后再导入".into(),
-                ))
+                Ok(String::new())
             }
             Err(pdfium_err) => {
                 log::warn!(
@@ -387,6 +391,9 @@ fn extract_with_pdfium(source: &Path) -> Result<String, String> {
     }
     Ok(pages_text.join("\n\n"))
 }
+
+/// 只抽文本的场景（如 AI 附件）遇到无文本层 PDF 时的提示
+const NO_TEXT_LAYER_MSG: &str = "PDF 无文本层（可能是纯图片扫描件），请先 OCR 后再导入";
 
 /// 扫描件报错文案。`enable_ocr=false` 时提示可在设置开启 OCR / 或用外部工具。
 fn scanned_pdf_error(text: &str, ocr_requested: bool) -> AppError {
