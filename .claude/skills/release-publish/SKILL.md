@@ -18,6 +18,13 @@ description: |
 以下按所选目标执行。仅在选中对应 CI 时执行推标签触发、等待、下载和切换执行器的步骤。纯本地构建跳过这些步骤，使用项目已有脚本和签名工具。混合构建先检查触发范围，按同一版本和提交合并已验证产物。缺少必需签名或目标时停止对应发布。试包不发布。旧示例中的仓库、账号和渠道只适用于项目已启用的方案。
 <!-- tauri-targets:end -->
 
+<!-- build-target-dir:begin -->
+> **编译产物目录不要写死 `src-tauri/target`。** 设了 `CARGO_TARGET_DIR`（如智码「编译根目录」开启时会自动注入，统一放到项目外的构建目录）时，cargo 产物不在项目里。
+> - 产物路径一律以 `cargo metadata --format-version 1 --no-deps --manifest-path src-tauri/Cargo.toml` 的 `target_directory` 为准；本文其余地方写的 `src-tauri/target/...` 都按这个目录理解。
+> - 手动编译、跑 `tauri build` 前先确认 `CARGO_TARGET_DIR`，别在项目里另起一份 `target`。
+> - `beforeBuildCommand` / `beforeDevCommand` 里编侧车、MCP 等子 crate 的脚本，找产物时同样取 `target_directory`（失败再退回 `CARGO_TARGET_DIR`，最后才是 `src-tauri/target`）。写死会找不到产物，或把残留的旧产物悄悄打进安装包。
+<!-- build-target-dir:end -->
+
 ## 概述
 
 Knowledge Base 桌面应用采用 **CI 构建 + Claude 全自动后处理 + R2 CDN** 模式：

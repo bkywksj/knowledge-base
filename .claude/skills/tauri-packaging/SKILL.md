@@ -24,6 +24,13 @@ description: |
 本机是 Mac 时优先本机测试，否则使用用户为该项目配置并授权的 Mac。测试机和构建机独立选择。没有兼容设备或连接失败时记录未测项，不能用交叉编译成功代替实测。 按平台检查原生签名、更新签名、安装和重启。仅在项目已启用对应 CI 时使用下文 CI 示例。
 <!-- tauri-targets:end -->
 
+<!-- build-target-dir:begin -->
+> **编译产物目录不要写死 `src-tauri/target`。** 设了 `CARGO_TARGET_DIR`（如智码「编译根目录」开启时会自动注入，统一放到项目外的构建目录）时，cargo 产物不在项目里。
+> - 产物路径一律以 `cargo metadata --format-version 1 --no-deps --manifest-path src-tauri/Cargo.toml` 的 `target_directory` 为准；本文其余地方写的 `src-tauri/target/...` 都按这个目录理解。
+> - 手动编译、跑 `tauri build` 前先确认 `CARGO_TARGET_DIR`，别在项目里另起一份 `target`。
+> - `beforeBuildCommand` / `beforeDevCommand` 里编侧车、MCP 等子 crate 的脚本，找产物时同样取 `target_directory`（失败再退回 `CARGO_TARGET_DIR`，最后才是 `src-tauri/target`）。写死会找不到产物，或把残留的旧产物悄悄打进安装包。
+<!-- build-target-dir:end -->
+
 > **本项目同时支持桌面端 + 移动端**：桌面三平台靠 `pnpm tauri build`，Android 靠 `pnpm tauri android build`，iOS 靠 `pnpm tauri ios build`（需 macOS）。
 > 移动端踩坑较多，单独看下方「移动端打包」章节。
 

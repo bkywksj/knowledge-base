@@ -52,10 +52,27 @@ const targetTriple = explicitTarget || getHostTriple();
 const isWin = targetTriple.includes("windows");
 const exeSuffix = isWin ? ".exe" : "";
 
+// 产物根目录以 cargo 实际用的为准：智码「编译根目录」会注入 CARGO_TARGET_DIR（产物在项目外），
+// 写死 src-tauri/target 会找不到刚编的产物，或拷到那里残留的旧版本（做法同 tauri-cc scripts/build-aicoder-mcp.cjs）
+function cargoTargetDir() {
+  const r = spawnSync(
+    "cargo",
+    ["metadata", "--format-version", "1", "--no-deps", "--manifest-path", join(SRC_TAURI, "Cargo.toml")],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  try {
+    if (r.status === 0) return JSON.parse(r.stdout).target_directory;
+  } catch {
+    /* 解析失败走兜底 */
+  }
+  return process.env.CARGO_TARGET_DIR || join(SRC_TAURI, "target");
+}
+
 // 显式 --target 时 cargo 产物路径多一层 target/<triple>/<profile>/
+const targetRoot = cargoTargetDir();
 const cargoProductDir = explicitTarget
-  ? join(SRC_TAURI, "target", explicitTarget, profile)
-  : join(SRC_TAURI, "target", profile);
+  ? join(targetRoot, explicitTarget, profile)
+  : join(targetRoot, profile);
 
 // ─── 编译 ───────────────────────────────────
 function buildMcp() {
