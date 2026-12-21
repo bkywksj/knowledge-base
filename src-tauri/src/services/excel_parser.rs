@@ -373,9 +373,39 @@ fn cell_to_string(c: &Data) -> String {
         }
         Data::Int(i) => i.to_string(),
         Data::Bool(b) => b.to_string(),
-        Data::DateTime(d) => format!("{}", d),
+        Data::DateTime(d) => excel_datetime_to_string(d),
         Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
         Data::Error(e) => format!("#ERR:{:?}", e),
+    }
+}
+
+/// Excel 日期 / 时间单元格 → 可读文本。
+///
+/// calamine 的 `ExcelDateTime` 直接 Display 出来是序列号（2026-01-03 → `46025`），
+/// 入库后 AI 按月统计、预览表都会看到一列看不懂的数字。这里按单元格内容分三种：
+/// - 只有日期（时间是 0 点）→ `2026-01-03`
+/// - 只有时间（序列号 < 1，Excel 的纯时间格式）→ `14:30` / `14:30:15`
+/// - 日期 + 时间 → `2026-01-03 14:30`
+///
+/// 时长格式（`[h]:mm`）按总时长输出 `37:30:00`。都转不出来时退回序列号，不丢数据。
+fn excel_datetime_to_string(d: &calamine::ExcelDateTime) -> String {
+    use chrono::Timelike;
+    if d.is_duration() {
+        if let Some(dur) = d.as_duration() {
+            let secs = dur.num_seconds();
+            return format!("{}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60);
+        }
+    }
+    let Some(dt) = d.as_datetime() else {
+        return format!("{}", d);
+    };
+    let time_fmt = if dt.second() == 0 { "%H:%M" } else { "%H:%M:%S" };
+    if d.as_f64() < 1.0 {
+        dt.format(time_fmt).to_string()
+    } else if dt.num_seconds_from_midnight() == 0 {
+        dt.format("%Y-%m-%d").to_string()
+    } else {
+        dt.format(&format!("%Y-%m-%d {time_fmt}")).to_string()
     }
 }
 
@@ -502,6 +532,18 @@ mod tests {
         assert_eq!(cell_to_string(&Data::Float(7.0)), "7");
         // 含 | 时转义，避免破坏 markdown 表
         assert_eq!(cell_to_string(&Data::String("a|b".to_string())), "a\\|b");
+    }
+
+    /// 日期单元格曾被输出成序列号 46025，数据集按月统计全错
+    #[test]
+    fn cell_to_string_dates_are_readable() {
+        use calamine::{ExcelDateTime, ExcelDateTimeType};
+        let dt = |v: f64| Data::DateTime(ExcelDateTime::new(v, ExcelDateTimeType::DateTime, false));
+        assert_eq!(cell_to_string(&dt(46025.0)), "2026-01-03");
+        assert_eq!(cell_to_string(&dt(46025.5)), "2026-01-03 12:00");
+        assert_eq!(cell_to_string(&dt(0.75)), "18:00");
+        let dur = Data::DateTime(ExcelDateTime::new(1.5625, ExcelDateTimeType::TimeDelta, false));
+        assert_eq!(cell_to_string(&dur), "37:30:00");
     }
 
     // ─── 合并单元格回填（P1-3a）────────────────────
