@@ -1,0 +1,99 @@
+# =============================================================================
+# Linux 测试包（手动触发，只出 deb）
+# =============================================================================
+#
+# 用途：给 Linux 用户发「验证某个修复」的测试包，不发版。
+#   - 只在 Actions 页 / API 手动 workflow_dispatch 触发，不响应 tag
+#   - 只构建 ubuntu-22.04 的 deb，产物作为 workflow artifact 上传（保留 7 天）
+#   - 不建 release、不改版本号、不进更新渠道
+# 为什么不用 release.yml：它只在推 v*.*.* tag 时触发，会四平台全量构建并建草稿 release，
+#   为一个测试包推版本 tag 会污染版本线、浪费 Actions 额度。
+# 构建步骤与 release.yml 的 Linux 部分保持一致（依赖、Rust 版本、sidecar），改那边记得同步这里。
+# =============================================================================
+
+name: Linux Test Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: '这次测试包验证什么（只用于标注 artifact 名）'
+        required: false
+        default: 'test'
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libssl-dev \
+            build-essential \
+            file \
+            patchelf
+
+      # 与 release.yml 同样钉死 1.99.1（原因见那边注释）
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          components: rustfmt
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: pnpm install
+
+      - name: Build kb-mcp sidecar
+        run: pnpm build:mcp
+
+      # 开了 updater 产物时 tauri build 需要签名私钥，否则整个构建失败
+      - name: Build deb
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+          NODE_OPTIONS: '--max-old-space-size=8192'
+        run: pnpm tauri build --bundles deb
+
+      - name: Collect deb
+        id: collect
+        run: |
+          set -euo pipefail
+          DEB=$(find src-tauri/target -path '*/bundle/deb/*.deb' | head -n 1)
+          if [ -z "$DEB" ]; then echo "::error::没找到 deb 产物"; exit 1; fi
+          echo "deb=$DEB" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+          ls -l "$DEB"
+          sha256sum "$DEB"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-base-deb-${{ inputs.note }}-${{ steps.collect.outputs.short_sha }}
+          path: ${{ steps.collect.outputs.deb }}
+          retention-days: 7
+          if-no-files-found: error
