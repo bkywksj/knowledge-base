@@ -29,6 +29,15 @@ export interface WhatsNewEntry {
 /** 新的在前 */
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "3.9.1",
+    items: [
+      {
+        title: "笔记可以另存为模板",
+        desc: "在笔记上右键，或在编辑器的导出菜单里选「另存为模板…」，就能把写好的笔记存成模板，下次新建笔记直接套用。模板里的日期还能用 {{date:YYYY年M月D日}} 这类写法自定义格式。",
+      },
+    ],
+  },
+  {
     version: "3.9.0",
     items: [
       {
