@@ -12,6 +12,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Sparkles } from "lucide-react";
 
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { dataDirApi } from "@/lib/api";
 import { pendingWhatsNew, type WhatsNewItem } from "@/lib/whatsNew";
 import { loadWhatsNewPrefs, saveWhatsNewSeen, setWhatsNewDisabled } from "@/store/whatsNewPrefs";
 
@@ -20,6 +21,18 @@ const SHOW_DELAY_MS = 1500;
 
 /** 本次进程内已判断过：AppLayout 重新挂载（切数据目录、解锁等）不再重复弹 */
 let checkedThisSession = false;
+
+/**
+ * 是否全新安装：沿用「之前用过知识库吗？」的判定（默认目录上的空库、还没答过）。
+ * 只读查询，读失败按非全新处理（宁可多弹一次新功能，也不吞掉升级用户的提示）。
+ */
+async function isFreshInstall(): Promise<boolean> {
+  try {
+    return await dataDirApi.getFirstRunHint();
+  } catch {
+    return false;
+  }
+}
 
 export function WhatsNewModal() {
   const navigate = useNavigate();
@@ -33,12 +46,15 @@ export function WhatsNewModal() {
     if (checkedThisSession) return;
     let cancelled = false;
     let timer: number | undefined;
-    Promise.all([getVersion(), loadWhatsNewPrefs()])
-      .then(([current, { lastSeen, disabled }]) => {
+    Promise.all([getVersion(), loadWhatsNewPrefs(), isFreshInstall()])
+      .then(([current, { lastSeen, disabled }, fresh]) => {
         // 标记放在这里而不是 effect 开头：StrictMode 下第一次挂载会被立刻取消
         if (cancelled || checkedThisSession) return;
         checkedThisSession = true;
-        const pending = disabled ? [] : pendingWhatsNew(current, lastSeen, isMobile);
+        // 全新安装（默认目录空库、会弹「之前用过知识库吗？」）没有「更新」可言：
+        // 不弹新功能，免得两个弹窗叠在一起；照常记下当前版本，以后升级只弹之后的条目
+        const skip = disabled || (lastSeen == null && fresh);
+        const pending = skip ? [] : pendingWhatsNew(current, lastSeen, isMobile);
         if (pending.length === 0) {
           // 没有要看的（或已关闭）也记一下当前版本：以后升级只弹之后的新条目
           if (lastSeen !== current) void saveWhatsNewSeen(current);
