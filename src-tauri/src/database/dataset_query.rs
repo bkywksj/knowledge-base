@@ -149,7 +149,17 @@ impl Database {
             Some(g) => {
                 let name = resolve(g)?;
                 let ph = binds.push(json_path(&name).into());
-                Some(format!("COALESCE(json_extract(data_json, {ph}), '')"))
+                let cell = format!("COALESCE(json_extract(data_json, {ph}), '')");
+                // 日期存的是 ISO 文本，按月 = 前 7 个字符；长度来自 enum，不是模型的自由文本
+                Some(match plan.group_by_time {
+                    Some(b) => format!("substr({cell}, 1, {})", b.prefix_len()),
+                    None => cell,
+                })
+            }
+            None if plan.group_by_time.is_some() => {
+                return Err(AppError::InvalidInput(
+                    "group_by_time 要和 group_by（日期列）一起给".into(),
+                ))
             }
             None => None,
         };
@@ -373,12 +383,26 @@ fn build_filter_sql(
             format!("{cell} LIKE {ph} ESCAPE '\\'")
         }
         Op::Eq | Op::Ne | Op::Gt | Op::Gte | Op::Lt | Op::Lte => {
-            // 数值比较必须 CAST：JSON 里存的是字符串，字符串序下 "9" > "10"
-            let (lhs, v) = if op.numeric_compare() {
+            // 数值比较必须 CAST：JSON 里存的是字符串，字符串序下 "9" > "10"。
+            // value 不是数字时按文本比：`日期 >= "2026-09-01"` 这类 ISO 日期的字典序就是时间序，
+            // 以前这里直接报「需要数值」，模型只能放弃按日期区间统计。
+            // 空串排在所有日期前面，所以 gt/gte 天然不会带上空值；lt/lte 显式排除。
+            let text_value = value
+                .filter(|_| op.numeric_compare())
+                .map(json_to_text)
+                .filter(|t| t.trim().parse::<f64>().is_err());
+            let (lhs, v) = if let Some(t) = text_value {
+                let ph = binds.push(rusqlite::types::Value::Text(t));
+                let sym = match op {
+                    Op::Gt => ">",
+                    Op::Gte => ">=",
+                    Op::Lt => "<",
+                    _ => "<=",
+                };
+                return Ok(format!("({cell} <> '' AND {cell} {sym} {ph})"));
+            } else if op.numeric_compare() {
                 let text = json_to_text(value.expect("已校验"));
-                let n = text.parse::<f64>().map_err(|_| {
-                    AppError::InvalidInput(format!("算子 {op:?} 需要数值 value，收到「{text}」"))
-                })?;
+                let n = text.trim().parse::<f64>().expect("上面已判定是数字");
                 (
                     format!("CAST({cell} AS REAL)"),
                     rusqlite::types::Value::Real(n),

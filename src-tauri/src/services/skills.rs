@@ -134,6 +134,11 @@ pub fn tool_schemas() -> Vec<Value> {
                         },
                         "metric_column": { "type": "string", "description": "除 rows 外必填；sum/avg 只能用数值列" },
                         "group_by": { "type": "string", "description": "分组列，如按「区域」分组" },
+                        "group_by_time": {
+                            "type": "string",
+                            "enum": ["year", "month", "day"],
+                            "description": "group_by 是日期列时按年/月/日归并，如「每个月跑了多少」给 month；分组名形如 2026-09"
+                        },
                         "filters": {
                             "type": "array",
                             "description": "过滤条件，最多 8 个，彼此是 AND 关系",
@@ -147,7 +152,7 @@ pub fn tool_schemas() -> Vec<Value> {
                                                  "contains", "starts_with", "ends_with",
                                                  "in", "is_empty", "is_not_empty"]
                                     },
-                                    "value": { "description": "op=in 时传数组；is_empty/is_not_empty 不用传" }
+                                    "value": { "description": "op=in 时传数组；is_empty/is_not_empty 不用传；日期列用 gte/lt 配 2026-09-01 这样的日期字符串" }
                                 },
                                 "required": ["column", "op"]
                             }

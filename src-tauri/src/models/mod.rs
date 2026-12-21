@@ -342,7 +342,7 @@ impl DatasetFilterOp {
         !matches!(self, DatasetFilterOp::IsEmpty | DatasetFilterOp::IsNotEmpty)
     }
 
-    /// 是否按数值比较（而非字符串）
+    /// 是否是大小比较算子。value 是数字时按数值比，否则按文本比（见 `build_filter_sql`）
     pub fn numeric_compare(self) -> bool {
         matches!(
             self,
@@ -359,6 +359,29 @@ pub struct DatasetFilter {
     /// `in` 用数组，其它用单值；`is_empty` 系列可省略
     #[serde(default)]
     pub value: Option<serde_json::Value>,
+}
+
+/// 按日期列分组时的时间粒度。
+///
+/// 日期在数据集里存成 `2026-01-03` 这类 ISO 文本（见 excel_parser 的日期转换），
+/// 所以「按月」就是取前 7 个字符。没有它时模型只能按天分组、或逐月发 12 次查询。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatasetTimeBucket {
+    Year,
+    Month,
+    Day,
+}
+
+impl DatasetTimeBucket {
+    /// ISO 日期文本里该粒度对应的前缀长度：`2026` / `2026-01` / `2026-01-03`
+    pub fn prefix_len(self) -> i64 {
+        match self {
+            DatasetTimeBucket::Year => 4,
+            DatasetTimeBucket::Month => 7,
+            DatasetTimeBucket::Day => 10,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -395,6 +418,9 @@ pub struct DatasetQueryPlan {
     /// 分组列；不给就是全表一个聚合值
     #[serde(default)]
     pub group_by: Option<String>,
+    /// group_by 是日期列时，按年 / 月 / 日归并分组；必须和 group_by 一起给
+    #[serde(default)]
+    pub group_by_time: Option<DatasetTimeBucket>,
     pub metric: DatasetMetric,
     /// `metric = rows` 时可省略，其余必填
     #[serde(default)]

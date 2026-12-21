@@ -8,7 +8,7 @@ use crate::database::dataset::DatasetInput;
 use crate::database::Database;
 use crate::models::{
     DatasetField, DatasetFilter, DatasetFilterOp, DatasetMetric, DatasetQueryPlan, DatasetSortBy,
-    DatasetSortOrder,
+    DatasetSortOrder, DatasetTimeBucket,
 };
 
 fn temp_db() -> Database {
@@ -66,6 +66,7 @@ fn plan(dataset_id: i64, metric: DatasetMetric) -> DatasetQueryPlan {
         dataset_id,
         filters: vec![],
         group_by: None,
+        group_by_time: None,
         metric,
         metric_column: None,
         sort_by: None,
@@ -117,6 +118,83 @@ fn numeric_compare_is_not_string_compare() {
     let r = db.execute_dataset_query(&p).unwrap();
     // 只有 250 > 100；若按字符串比，"80" / "9" 也会被算进来
     assert_eq!(r.rows[0].value.as_i64().unwrap(), 1);
+}
+
+/// 运动记录：日期(ISO 文本) / 项目 / 距离，含一行空日期
+fn seed_log(db: &Database) -> i64 {
+    let row = |d: &str, k: &str, km: &str| vec![d.to_string(), k.to_string(), km.to_string()];
+    let input = DatasetInput {
+        source_path: "kb_assets/log.xlsx".into(),
+        sheet_name: "Sheet1".into(),
+        region_index: 0,
+        header_row: Some(0),
+        source_hash: "h2".into(),
+        headers: vec!["日期".into(), "项目".into(), "距离".into()],
+        fields: vec![
+            field(0, "日期", "date", None),
+            field(1, "项目", "text", Some("category")),
+            field(2, "距离", "number", Some("measure")),
+        ],
+        rows: vec![
+            row("2026-08-30", "跑步", "5"),
+            row("2026-09-01", "跑步", "6.5"),
+            row("2026-09-20", "跑步", "8"),
+            row("2026-09-21", "骑行", "30"),
+            row("2026-10-02", "跑步", "4"),
+            row("", "跑步", "3"),
+        ],
+    };
+    db.replace_datasets_for_source("kb_assets/log.xlsx", &[input]).expect("入库失败");
+    db.list_datasets_by_source("kb_assets/log.xlsx").unwrap()[0].id
+}
+
+/// 「哪个月跑得最多」：按月归并分组。以前只能按天分组，模型只好放弃
+#[test]
+fn group_by_month_on_date_column() {
+    let db = temp_db();
+    let id = seed_log(&db);
+
+    let mut p = plan(id, DatasetMetric::Sum);
+    p.metric_column = Some("距离".into());
+    p.group_by = Some("日期".into());
+    p.group_by_time = Some(DatasetTimeBucket::Month);
+    p.filters = vec![f("项目", DatasetFilterOp::Eq, serde_json::json!("跑步"))];
+
+    let r = db.execute_dataset_query(&p).unwrap();
+    assert_eq!(r.rows[0].group, "2026-09");
+    assert_eq!(r.rows[0].value.as_f64().unwrap(), 14.5);
+    assert!(r.rows.iter().any(|x| x.group == "2026-08"));
+    assert!(r.rows.iter().any(|x| x.group == "2026-10"));
+}
+
+/// group_by_time 单独给、不给 group_by：要明确报错，不能静默忽略
+#[test]
+fn group_by_time_requires_group_by() {
+    let db = temp_db();
+    let id = seed_log(&db);
+    let mut p = plan(id, DatasetMetric::Rows);
+    p.group_by_time = Some(DatasetTimeBucket::Month);
+    assert!(db.execute_dataset_query(&p).is_err());
+}
+
+/// 日期区间过滤：以前 gte 收到非数字直接报「需要数值 value」；空日期不能混进 lt
+#[test]
+fn date_range_filter_compares_as_text() {
+    let db = temp_db();
+    let id = seed_log(&db);
+
+    let mut p = plan(id, DatasetMetric::Rows);
+    p.filters = vec![
+        f("日期", DatasetFilterOp::Gte, serde_json::json!("2026-09-01")),
+        f("日期", DatasetFilterOp::Lt, serde_json::json!("2026-10-01")),
+    ];
+    let r = db.execute_dataset_query(&p).unwrap();
+    assert_eq!(r.rows[0].value.as_i64().unwrap(), 3);
+
+    let mut before = plan(id, DatasetMetric::Rows);
+    before.filters = vec![f("日期", DatasetFilterOp::Lt, serde_json::json!("2026-09-01"))];
+    let r = db.execute_dataset_query(&before).unwrap();
+    assert_eq!(r.rows[0].value.as_i64().unwrap(), 1, "空日期那行不该算作「更早」");
 }
 
 /// `rows` 数行，`count` 数非空 —— 广州那行销售额是空的
