@@ -29,6 +29,15 @@ export interface WhatsNewEntry {
 /** 新的在前 */
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "3.9.2",
+    items: [
+      {
+        title: "AI 能按月统计表格了",
+        desc: "问「哪个月跑得最多」「9 月一共花了多少」这类问题，AI 会按年 / 月 / 日汇总 Excel 数据，也能只算某段日期。以前导入的表格如果日期显示成 46025 这样的数字，在附件预览的「数据集」里点「重新识别」即可。",
+      },
+    ],
+  },
+  {
     version: "3.9.1",
     items: [
       {
