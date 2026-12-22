@@ -1,6 +1,29 @@
 import { describe, it, expect } from "vitest";
 import { stripPseudoToolCalls } from "./aiFilter";
 
+describe("stripPseudoToolCalls — DeepSeek DSML 标记", () => {
+  const block =
+    '<｜DSML｜function_calls>\n<｜DSML｜invoke name="search_notes">\n' +
+    '<｜DSML｜parameter name="query" string="true">京都</｜DSML｜parameter>\n' +
+    "</｜DSML｜invoke>\n</｜DSML｜function_calls>";
+
+  it("流式途中任何一个位置断开都不露出标记", () => {
+    // 只有一个 `<` 时还分不清是不是标记，从第 2 个字符开始要求干净
+    for (let i = 2; i <= block.length; i++) {
+      expect(stripPseudoToolCalls("我查一下。" + block.slice(0, i))).toBe("我查一下。");
+    }
+  });
+
+  it("闭合块后面的正文保留", () => {
+    expect(stripPseudoToolCalls(block + "真正的回答")).toBe("真正的回答");
+  });
+
+  it("不误删普通的小于号和竖线", () => {
+    const text = "a < b | c，表格 | x | y |";
+    expect(stripPseudoToolCalls(text)).toBe(text);
+  });
+});
+
 describe("stripPseudoToolCalls — 引用标记", () => {
   it("剥掉完整的引用标记", () => {
     expect(stripPseudoToolCalls("回答正文\n<!--refs:[1,3]-->")).toBe("回答正文");

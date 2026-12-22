@@ -1064,7 +1064,8 @@ fn derive_conversation_title(user_message: &str) -> String {
 /// 在 content 通道吐出工具调用语法。这些字符串没有任何执行效果，但会被前端
 /// 当成正文 markdown 渲染给用户，看起来很迷惑。
 ///
-/// 兜底处理：把这些片段从 content 里抹掉。覆盖三种常见伪格式：
+/// 兜底处理：把这些片段从 content 里抹掉。覆盖四种常见伪格式：
+/// - DeepSeek 的 `<｜DSML｜function_calls>…`（没闭合时一直剥到末尾，见 [`parse_dsml_tool_calls`]）
 /// - `<tool_call>{...}</tool_call>` / `<tool_use>{...}</tool_use>`（XML 风格）
 /// - 围栏代码块 ` ```tool_call ... ``` ` / ` ```tool_code ... ``` `
 /// - 行首 `functions.search_notes({...})` 这种"函数调用看起来像 JS"的形式
@@ -1100,10 +1101,97 @@ pub fn strip_pseudo_tool_calls(s: &str) -> String {
         regex::Regex::new(r"\n{3,}").expect("blank-line collapse regex must compile")
     });
 
-    let s1 = xml.replace_all(s, "");
+    let s0 = dsml_block_re().replace_all(s, "");
+    let s1 = xml.replace_all(&s0, "");
     let s2 = fence.replace_all(&s1, "");
     let s3 = func.replace_all(&s2, "");
     blanks.replace_all(&s3, "\n\n").trim().to_string()
+}
+
+/// DeepSeek 原生工具调用标记的整块（外层标签 V3.2 叫 function_calls，之后的版本叫 tool_calls）。
+/// 分组 1 = 块内内容，分组 2 = 闭合标签（没闭合时为空，匹配到末尾）
+fn dsml_block_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?s)<\s*[|｜]+\s*DSML\s*[|｜]+\s*(?:function_calls|tool_calls)\s*>(.*?)(<\s*/\s*[|｜]+\s*DSML\s*[|｜]+\s*(?:function_calls|tool_calls)\s*>|\z)",
+        )
+        .expect("DSML block regex must compile")
+    })
+}
+
+/// 把正文末尾的 DSML 工具调用还原成结构化调用，返回 `(去掉标记后的正文, 工具调用)`。
+///
+/// DeepSeek 偶尔会漏解析自己的工具调用，把原始标记当正文吐出来：
+/// `<｜DSML｜function_calls><｜DSML｜invoke name="x"><｜DSML｜parameter name="q" string="true">…`。
+/// 只剥掉的话这一轮就没有答案了，所以照常执行。
+///
+/// 宁可不执行也不误执行，下列情况一律返回 None（残文仍由 [`strip_pseudo_tool_calls`] 剥掉）：
+/// - 块没闭合、块后面还有正文、块在 ``` 代码块里（多半是在讲解这种格式）
+/// - 工具名不在本轮给模型的工具清单里
+/// - 块里有认不出来的内容（参数可能残缺）
+fn parse_dsml_tool_calls(content: &str, tools: &[Value]) -> Option<(String, Vec<ToolCallAccum>)> {
+    use std::sync::OnceLock;
+    static INVOKE_RE: OnceLock<regex::Regex> = OnceLock::new();
+    static PARAM_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let invoke_re = INVOKE_RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?s)<\s*[|｜]+\s*DSML\s*[|｜]+\s*invoke\s+name="([^"]+)"\s*>(.*?)<\s*/\s*[|｜]+\s*DSML\s*[|｜]+\s*invoke\s*>"#,
+        )
+        .expect("DSML invoke regex must compile")
+    });
+    let param_re = PARAM_RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?s)<\s*[|｜]+\s*DSML\s*[|｜]+\s*parameter\s+name="([^"]+)"(?:\s+string="(true|false)")?\s*>(.*?)<\s*/\s*[|｜]+\s*DSML\s*[|｜]+\s*parameter\s*>"#,
+        )
+        .expect("DSML parameter regex must compile")
+    });
+
+    let block = dsml_block_re().captures(content)?;
+    let whole = block.get(0)?;
+    let before = &content[..whole.start()];
+    if block[2].is_empty()
+        || !content[whole.end()..].trim().is_empty()
+        || before.matches("```").count() % 2 == 1
+    {
+        return None;
+    }
+    let body = &block[1];
+    if !invoke_re.replace_all(body, "").trim().is_empty() {
+        return None;
+    }
+
+    let mut calls = Vec::new();
+    for inv in invoke_re.captures_iter(body) {
+        let name = &inv[1];
+        if !tools.iter().any(|t| t["function"]["name"].as_str() == Some(name)) {
+            return None;
+        }
+        if !param_re.replace_all(&inv[2], "").trim().is_empty() {
+            return None;
+        }
+        let mut args = serde_json::Map::new();
+        for p in param_re.captures_iter(&inv[2]) {
+            let raw = &p[3];
+            // string="false" 表示值是 JSON（数字 / 布尔 / 数组 / 对象）
+            let value = if p.get(2).map(|m| m.as_str()) == Some("false") {
+                serde_json::from_str(raw.trim()).ok()?
+            } else {
+                Value::String(raw.to_string())
+            };
+            args.insert(p[1].to_string(), value);
+        }
+        // id 留空，由调用方统一合成
+        calls.push(ToolCallAccum {
+            name: name.to_string(),
+            args_json: Value::Object(args).to_string(),
+            ..Default::default()
+        });
+    }
+    if calls.is_empty() {
+        return None;
+    }
+    Some((before.trim_end().to_string(), calls))
 }
 
 /// 围绕用户问题关键词命中点，从笔记正文中截取窗口片段供 RAG 上下文使用。
@@ -2789,7 +2877,7 @@ impl AiService {
                 .map(|r| (r.content, r.tool_calls))
             };
 
-            let (content, mut tool_calls) = match round_result {
+            let (mut content, mut tool_calls) = match round_result {
                 Ok(r) => r,
                 Err(failure) => {
                     log::warn!("[skills] round={} 失败: {}", round, failure.error);
@@ -2841,6 +2929,13 @@ impl AiService {
             // P0: finalization 轮即使模型仍返回 tool_calls 也强制忽略，避免循环退出后 final_content 为空
             if !allow_tools {
                 tool_calls.clear();
+            } else if tool_calls.is_empty() {
+                // DeepSeek 偶发把工具调用的原始标记当正文吐出来，还原后照常执行
+                if let Some((text, calls)) = parse_dsml_tool_calls(&content, &tool_schemas) {
+                    log::warn!("[skills] round={} 正文里有 DSML 工具调用标记，已还原 {} 个调用", round, calls.len());
+                    content = text;
+                    tool_calls = calls;
+                }
             }
 
             // P0: id 兜底合成。部分 provider（LM Studio / glm-4 等）流式 tool_calls 不带 id，
@@ -2857,7 +2952,10 @@ impl AiService {
                 let stripped = strip_pseudo_tool_calls(&content);
                 // P0: 空答复兜底。strip 后为空 + 已经调过工具时给用户友好提示，
                 // 否则保留原 content（避免 strip 误伤）
-                final_content = if stripped.trim().is_empty() && !content.trim().is_empty() {
+                final_content = if stripped.trim().is_empty() && dsml_block_re().is_match(&content) {
+                    // 整段都是还原不了的 DSML 标记：原样显示没有意义
+                    "（模型这次只输出了工具调用标记，没有给出答复，请点「重新生成」重试）".to_string()
+                } else if stripped.trim().is_empty() && !content.trim().is_empty() {
                     content
                 } else if stripped.trim().is_empty() && !all_skill_calls.is_empty() {
                     format!(
@@ -4743,7 +4841,7 @@ mod plan_from_goal_tests {
 
 #[cfg(test)]
 mod strip_pseudo_tool_calls_tests {
-    use super::strip_pseudo_tool_calls;
+    use super::{parse_dsml_tool_calls, strip_pseudo_tool_calls};
 
     #[test]
     fn strips_xml_tool_call_block() {
@@ -4779,6 +4877,60 @@ mod strip_pseudo_tool_calls_tests {
     fn keeps_genuine_content_intact() {
         let s = "用户笔记里没有相关内容。建议你检索其他关键词。";
         assert_eq!(strip_pseudo_tool_calls(s), s);
+    }
+
+    fn dsml_tools() -> Vec<serde_json::Value> {
+        vec![
+            serde_json::json!({"type":"function","function":{"name":"search_notes"}}),
+            serde_json::json!({"type":"function","function":{"name":"list_datasets"}}),
+        ]
+    }
+
+    const DSML: &str = "我查一下。\n\n<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search_notes\">\n\
+        <｜DSML｜parameter name=\"query\" string=\"true\">京都 \"行程\"</｜DSML｜parameter>\n\
+        <｜DSML｜parameter name=\"limit\" string=\"false\">5</｜DSML｜parameter>\n\
+        </｜DSML｜invoke>\n<｜DSML｜invoke name=\"list_datasets\">\n</｜DSML｜invoke>\n</｜DSML｜function_calls>";
+
+    #[test]
+    fn dsml_restored_to_tool_calls() {
+        for s in [
+            DSML.to_string(),
+            DSML.replace("function_calls", "tool_calls"),
+            DSML.replace('｜', "|"),
+            DSML.replace('｜', "｜｜"),
+        ] {
+            let (text, calls) = parse_dsml_tool_calls(&s, &dsml_tools()).expect(&s);
+            assert_eq!(text, "我查一下。");
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0].name, "search_notes");
+            let args: serde_json::Value = serde_json::from_str(&calls[0].args_json).unwrap();
+            assert_eq!(args, serde_json::json!({"query": "京都 \"行程\"", "limit": 5}));
+            assert_eq!(calls[1].args_json, "{}");
+        }
+    }
+
+    #[test]
+    fn dsml_not_executed_when_doubtful() {
+        let tools = dsml_tools();
+        let unclosed = DSML.replace("</｜DSML｜function_calls>", "");
+        let half_param = DSML.replacen("</｜DSML｜parameter>", "", 2);
+        for s in [
+            unclosed,
+            half_param,
+            format!("{DSML}\n以上就是格式说明。"),
+            format!("```\n{DSML}"),
+            DSML.replace("list_datasets", "rm_all"),
+            DSML.replace(">5<", ">5,<"),
+            "普通回答".to_string(),
+        ] {
+            assert!(parse_dsml_tool_calls(&s, &tools).is_none(), "不该执行：{s}");
+        }
+    }
+
+    #[test]
+    fn strips_dsml_closed_or_not() {
+        assert_eq!(strip_pseudo_tool_calls(DSML), "我查一下。");
+        assert_eq!(strip_pseudo_tool_calls(&DSML[..DSML.len() - 40]), "我查一下。");
     }
 
     #[test]

@@ -10,6 +10,11 @@
  */
 
 const PSEUDO_TOOL_PATTERNS: RegExp[] = [
+  // DeepSeek 原生标记 <｜DSML｜function_calls>…：没闭合也剥到末尾，否则流式途中会一直显示原始标记
+  // （Rust 侧会把它还原成真正的工具调用照常执行）
+  /<\s*[|｜]+\s*DSML\s*[|｜]+\s*(?:function_calls|tool_calls)\s*>[\s\S]*?(?:<\s*\/\s*[|｜]+\s*DSML\s*[|｜]+\s*(?:function_calls|tool_calls)\s*>|$)/g,
+  // 上面那个开始标签只吐出一半时（末尾的 `<｜DS`、`<｜DSML｜func`）
+  /<\s*[|｜]+\s*(?:D|DS|DSM|DSML(?:\s*[|｜]+\s*[a-z_]*)?)?$/g,
   // XML 风格：<tool_call>...</tool_call> / <tool_use> / <tool> / <function_call>
   /<\s*(tool_call|tool_use|tool|function_call)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,
   // 围栏代码块：```tool_call ... ``` / ```tool_code ... ``` / ```function_call ... ```
