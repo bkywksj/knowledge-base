@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "knowledge_base"
-version = "3.9.2"
+version = "3.9.3"
 dependencies = [
  "aes-gcm",
  "ai-profile",
