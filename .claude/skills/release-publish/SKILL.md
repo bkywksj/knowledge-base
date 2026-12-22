@@ -564,7 +564,7 @@ print('all done')"
 > 🔴 **签名注入规则（违反会导致应用内更新签名验证失败）**
 >
 > 1. 必须用脚本从 `.sig` 文件直接读内容（去掉末尾换行），**禁止手动复制粘贴**
-> 2. 三份 JSON（R2/GitHub）只有 URL 的 `BASE` 不同，签名完全相同
+> 2. 两份 JSON（R2/GitHub）只有 URL 的 `BASE` 不同（Linux 例外：两份都用 R2 地址），签名完全相同
 > 3. 生成后必须**验证 JSON 中的签名与 .sig 原始内容完全一致**
 
 用 Python 生成（放在 `$GITHUB_DIR` 执行）：
@@ -602,8 +602,9 @@ def build(base):
                 'signature': read_sig(f'{RELEASE_DIR}/Knowledge.Base_x64.app.tar.gz.sig'),
             },
             # Linux x86_64（v1.8.1 起前缀统一为 Knowledge.Base_）
+            # 🔴 两份清单都固定写 R2_BASE：该文件超过 100MB 进不了 git 仓，写 GitHub 地址会 404
             'linux-x86_64': {
-                'url': f'{base}/Knowledge.Base_{VERSION}_amd64.AppImage.tar.gz',
+                'url': f'{R2_BASE}/Knowledge.Base_{VERSION}_amd64.AppImage.tar.gz',
                 'signature': read_sig(f'{RELEASE_DIR}/Knowledge.Base_{VERSION}_amd64.AppImage.tar.gz.sig'),
             },
             # 注意：这里 **没有** android —— 移动端走独立版本线 + 独立的 update-mobile.json，
