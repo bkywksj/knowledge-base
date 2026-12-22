@@ -1108,13 +1108,14 @@ pub fn strip_pseudo_tool_calls(s: &str) -> String {
     blanks.replace_all(&s3, "\n\n").trim().to_string()
 }
 
-/// DeepSeek 原生工具调用标记的整块（外层标签 V3.2 叫 function_calls，之后的版本叫 tool_calls）。
+/// DeepSeek 原生工具调用标记的整块。外层标签名各版本不一样，见过 function_calls / tool_calls /
+/// calls，所以只认「以 calls 结尾」，不逐个枚举。
 /// 分组 1 = 块内内容，分组 2 = 闭合标签（没闭合时为空，匹配到末尾）
 fn dsml_block_re() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| {
         regex::Regex::new(
-            r"(?s)<\s*[|｜]+\s*DSML\s*[|｜]+\s*(?:function_calls|tool_calls)\s*>(.*?)(<\s*/\s*[|｜]+\s*DSML\s*[|｜]+\s*(?:function_calls|tool_calls)\s*>|\z)",
+            r"(?s)<\s*[|｜]+\s*DSML\s*[|｜]+\s*[a-z_]*calls\s*>(.*?)(<\s*/\s*[|｜]+\s*DSML\s*[|｜]+\s*[a-z_]*calls\s*>|\z)",
         )
         .expect("DSML block regex must compile")
     })
@@ -4898,6 +4899,8 @@ mod strip_pseudo_tool_calls_tests {
             DSML.replace("function_calls", "tool_calls"),
             DSML.replace('｜', "|"),
             DSML.replace('｜', "｜｜"),
+            // 实际遇到过的写法：标签名只有 calls，竖线成对、后面带空格
+            DSML.replace("function_calls", "calls").replace("DSML｜", "DSML｜｜ ").replace("<｜", "<｜｜").replace("/｜", "/｜｜"),
         ] {
             let (text, calls) = parse_dsml_tool_calls(&s, &dsml_tools()).expect(&s);
             assert_eq!(text, "我查一下。");
@@ -4931,6 +4934,7 @@ mod strip_pseudo_tool_calls_tests {
     fn strips_dsml_closed_or_not() {
         assert_eq!(strip_pseudo_tool_calls(DSML), "我查一下。");
         assert_eq!(strip_pseudo_tool_calls(&DSML[..DSML.len() - 40]), "我查一下。");
+        assert_eq!(strip_pseudo_tool_calls(&DSML.replace("function_calls", " calls")), "我查一下。");
     }
 
     #[test]

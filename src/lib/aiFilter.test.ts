@@ -9,8 +9,16 @@ describe("stripPseudoToolCalls — DeepSeek DSML 标记", () => {
 
   it("流式途中任何一个位置断开都不露出标记", () => {
     // 只有一个 `<` 时还分不清是不是标记，从第 2 个字符开始要求干净
-    for (let i = 2; i <= block.length; i++) {
-      expect(stripPseudoToolCalls("我查一下。" + block.slice(0, i))).toBe("我查一下。");
+    // 第二种是实际遇到过的写法：标签名只有 calls，竖线成对、后面带空格
+    const variant = block
+      .replace(/function_calls/g, "calls")
+      .replace(/DSML｜/g, "DSML｜｜ ")
+      .replace(/<｜/g, "<｜｜")
+      .replace(/\/｜/g, "/｜｜");
+    for (const b of [block, variant]) {
+      for (let i = 2; i <= b.length; i++) {
+        expect(stripPseudoToolCalls("我查一下。" + b.slice(0, i))).toBe("我查一下。");
+      }
     }
   });
 
