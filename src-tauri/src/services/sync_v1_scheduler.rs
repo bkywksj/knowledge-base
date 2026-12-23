@@ -381,6 +381,13 @@ fn push_inner(app: &AppHandle, backend_id: i64) -> Result<SyncPushResult, String
 
     let app_version = app.package_info().version.to_string();
     let device = hostname_short();
+    // 推送也会把「两边都改过」的远端版本落冲突文件，目录和 pull_inner 一致
+    let conflicts_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("sync_conflicts")
+        .join(format!("backend_{}", backend_id));
 
     let r = sync_v1::push::push(
         &state.db,
@@ -388,6 +395,7 @@ fn push_inner(app: &AppHandle, backend_id: i64) -> Result<SyncPushResult, String
         backend_impl.as_ref(),
         &app_version,
         &device,
+        &conflicts_dir,
         &state.data_dir,
         app,
     );

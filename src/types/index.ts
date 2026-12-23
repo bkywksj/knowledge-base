@@ -1886,6 +1886,8 @@ export interface SyncPushResult {
   attachmentsUploaded?: number;
   /** T-S024: 跳过的附件数（has_attachment=true，远端已存在） */
   attachmentsSkipped?: number;
+  /** 两边都改过、这次没推的笔记数（远端版本已落冲突文件，等用户处理） */
+  conflicts?: number;
   errors: string[];
 }
 

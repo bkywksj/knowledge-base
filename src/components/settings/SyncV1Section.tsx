@@ -469,10 +469,17 @@ export function SyncV1Section() {
       const msg = `推送完成：上传 ${r.uploaded} / 跳过 ${r.skipped} / 错误 ${r.errors.length}`;
       if (r.errors.length > 0) {
         modal.warning({ title: "推送有错误", content: r.errors.join("\n") });
+      } else if ((r.conflicts ?? 0) > 0) {
+        modal.warning({
+          title: `${r.conflicts} 篇笔记没有推送`,
+          content:
+            "这几篇在别的设备上也改过，直接推送会把那边的改动盖掉。点上方「冲突待处理」按钮对比后选一份或合并，再推送。",
+        });
       } else {
         message.success(msg);
       }
       void loadBackends();
+      void loadConflictCount();
     } catch (e) {
       message.error(`推送失败: ${e}`);
       void loadBackends();

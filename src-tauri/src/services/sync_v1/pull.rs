@@ -10,6 +10,7 @@
 //!    落到 `<app_data>/sync_conflicts/backend_<id>/<sid>_<ts>.md`，本地保持原样、等用户在设置页合并：
 //!      a) 双方 updated_at 完全相同但内容 hash 不同（manifest diff 的 `conflicts` 集合，极小概率）
 //!      b) T-S051：本地有未推送改动 + 远端也改了（to_pull 里 `is_divergence` 检测命中）
+//!      c) 同 b，但本地修改时间更晚、落在 to_push 里（`conflicts::hold_two_sided_edits`）
 
 use std::path::Path;
 
@@ -241,7 +242,20 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
             message: "对比本地…".into(),
         },
     );
-    let diff = manifest::diff_manifests(&local, &remote);
+    let mut diff = manifest::diff_manifests(&local, &remote);
+
+    // 本地较新、但远端相对上次同步也改过的：以前当「本地较新」静默跳过，用户看到的是
+    // 「已是最新」、内容却和另一端不一样。现在把远端版本落冲突文件，计入冲突数
+    let held = super::conflicts::hold_two_sided_edits(
+        db,
+        backend_id,
+        backend,
+        &remote,
+        &mut diff.to_push,
+        conflicts_dir,
+        &mut result.errors,
+    )?;
+    result.conflicts += held.len();
 
     // 修老版本留下的时间失真：内容一致的笔记 diff 会跳过，只能在这里单独对齐，见 stale_synced_note_times
     for (stable_id, remote_ts) in manifest::stale_synced_note_times(&local, &remote) {
@@ -494,6 +508,7 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
                         conflicts_dir,
                         &entry.stable_id,
                         &body,
+                        Some(&entry.content_hash),
                     ) {
                         Ok(_) => {
                             result.conflicts += 1;
@@ -581,6 +596,7 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
                         conflicts_dir,
                         &entry.stable_id,
                         &body,
+                        Some(&entry.content_hash),
                     ) {
                         Ok(_) => {
                             result.conflicts += 1;
@@ -847,6 +863,7 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
                     conflicts_dir,
                     &pair.remote.stable_id,
                     &remote_body,
+                    Some(&pair.remote.content_hash),
                 ) {
                     result.errors.push(format!("写冲突文件失败: {}", e));
                 }

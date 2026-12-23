@@ -424,6 +424,26 @@ impl Database {
         Ok(())
     }
 
+    /// 只改「上次同步的版本 hash」，用户处理完同步冲突时用（见 sync_v1::conflicts）。
+    /// 没有这条同步状态（从没同步过 / 已是删除标记）就不动，返回是否改到了
+    pub fn set_remote_state_synced_hash(
+        &self,
+        backend_id: i64,
+        note_id: i64,
+        content_hash: &str,
+    ) -> Result<bool, AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Custom(e.to_string()))?;
+        let n = conn.execute(
+            "UPDATE sync_remote_state SET last_synced_hash = ?3
+             WHERE backend_id = ?1 AND note_id = ?2 AND tombstone = 0",
+            params![backend_id, note_id, content_hash],
+        )?;
+        Ok(n > 0)
+    }
+
     /// 清空某 backend 下所有 sync_remote_state 行
     ///
     /// 用于 hash 算法升级（v1 → v2）：远端 manifest 是旧算法时调本方法，

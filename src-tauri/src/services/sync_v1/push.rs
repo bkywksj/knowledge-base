@@ -35,6 +35,7 @@ pub fn push<R: Runtime, E: Emitter<R>>(
     backend: &dyn SyncBackendImpl,
     app_version: &str,
     device: &str,
+    conflicts_dir: &std::path::Path,
     data_dir: &std::path::Path,
     emitter: &E,
 ) -> Result<SyncPushResult, AppError> {
@@ -162,7 +163,20 @@ pub fn push<R: Runtime, E: Emitter<R>>(
         local = manifest::compute_local_manifest(db, app_version, device)?;
     }
 
-    let diff = manifest::diff_manifests(&local, &remote);
+    let mut diff = manifest::diff_manifests(&local, &remote);
+
+    // 两边都改过的笔记不推：以前本地修改时间晚就整篇盖掉远端，另一端的改动直接丢了。
+    // 远端版本落冲突文件，等用户处理；正常「本地较新」的照旧推
+    let held = super::conflicts::hold_two_sided_edits(
+        db,
+        backend_id,
+        backend,
+        &remote,
+        &mut diff.to_push,
+        conflicts_dir,
+        &mut result.errors,
+    )?;
+    result.conflicts = held.len();
 
     // 拿当前同步状态（hash → 用于跳过已同步的）
     let state_map = db.list_remote_state(backend_id)?;
@@ -365,6 +379,11 @@ pub fn push<R: Runtime, E: Emitter<R>>(
         std::collections::HashSet::new();
     let mut failed_attachment_hashes: std::collections::HashSet<String> =
         std::collections::HashSet::new();
+    // 没推的冲突笔记同样不能进 manifest：merge 会按修改时间挑本地那条，宣告一个没上传的版本，
+    // 远端的 .md 还是另一端的内容。剔除后 merge 保留远端那条。
+    // 修改时间完全相同的冲突（diff.conflicts）也一样，它们一直没上传过。
+    failed_note_stable_ids.extend(held.iter().cloned());
+    failed_note_stable_ids.extend(diff.conflicts.iter().map(|p| p.local.stable_id.clone()));
     if !pending.is_empty() {
         let total = pending.len();
         let _ = emitter.emit(

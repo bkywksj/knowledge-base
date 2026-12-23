@@ -25,6 +25,7 @@ const ReactDiffViewer = lazy(() => import("react-diff-viewer-continued"));
 // 枚举值直接写字面量：值导入 DiffMethod 会把整个库又拉回主包
 const DIFF_WORDS = "diffWords" as DiffMethod;
 import { useAppStore } from "@/store";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { syncV1Api } from "@/lib/api";
 import type { SyncConflictItem, SyncConflictResolution } from "@/types";
 
@@ -38,6 +39,8 @@ interface Props {
 export function ConflictResolveModal({ open, onClose, onChanged }: Props) {
   const { message } = AntdApp.useApp();
   const dark = useAppStore((s) => s.themeCategory) === "dark";
+  // 手机端也用这个面板（云端同步页）：屏幕窄，列表放上面、对比改成上下单栏
+  const isMobile = useIsMobile();
 
   const [loading, setLoading] = useState(false);
   const [conflicts, setConflicts] = useState<SyncConflictItem[]>([]);
@@ -98,8 +101,10 @@ export function ConflictResolveModal({ open, onClose, onChanged }: Props) {
       title="同步冲突待处理"
       open={open}
       onCancel={onClose}
-      width="80vw"
-      style={{ top: 24, maxWidth: 1100 }}
+      // 手机端和其它弹窗一样居中、左右留边，别贴顶压住状态栏
+      centered={isMobile}
+      width={isMobile ? "calc(100vw - 24px)" : "80vw"}
+      style={isMobile ? { maxWidth: "calc(100vw - 24px)", paddingBottom: 0 } : { top: 24, maxWidth: 1100 }}
       footer={<Button onClick={onClose}>关闭</Button>}
     >
       {loading ? (
@@ -109,16 +114,32 @@ export function ConflictResolveModal({ open, onClose, onChanged }: Props) {
       ) : conflicts.length === 0 ? (
         <Empty description="没有待处理的冲突" />
       ) : (
-        <div style={{ display: "flex", gap: 16, minHeight: 420 }}>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: isMobile ? "column" : "row",
+            gap: isMobile ? 8 : 16,
+            minHeight: isMobile ? undefined : 420,
+          }}
+        >
           <div
-            style={{
-              width: 230,
-              flexShrink: 0,
-              paddingRight: 12,
-              borderRight: "1px solid var(--ant-color-border-secondary, #eee)",
-              overflowY: "auto",
-              maxHeight: "65vh",
-            }}
+            style={
+              isMobile
+                ? {
+                    overflowY: "auto",
+                    maxHeight: "18vh",
+                    paddingBottom: 8,
+                    borderBottom: "1px solid var(--ant-color-border-secondary, #eee)",
+                  }
+                : {
+                    width: 230,
+                    flexShrink: 0,
+                    paddingRight: 12,
+                    borderRight: "1px solid var(--ant-color-border-secondary, #eee)",
+                    overflowY: "auto",
+                    maxHeight: "65vh",
+                  }
+            }
           >
             <List
               size="small"
@@ -177,6 +198,7 @@ export function ConflictResolveModal({ open, onClose, onChanged }: Props) {
                 dark={dark}
                 resolving={resolving}
                 onResolve={resolve}
+                compact={isMobile}
               />
             )}
           </div>
@@ -193,6 +215,7 @@ function ConflictDetail({
   dark,
   resolving,
   onResolve,
+  compact,
 }: {
   item: SyncConflictItem;
   merged: string;
@@ -200,6 +223,8 @@ function ConflictDetail({
   dark: boolean;
   resolving: boolean;
   onResolve: (r: SyncConflictResolution) => void;
+  /** 窄屏（手机）：对比不分左右栏 */
+  compact?: boolean;
 }) {
   if (item.encrypted) {
     return (
@@ -264,7 +289,7 @@ function ConflictDetail({
         }}
       >
         <Tag>{item.backendName}</Tag>
-        左 = 本地版本，右 = 远端版本
+        {compact ? "红 = 只在本机，绿 = 只在远端" : "左 = 本地版本，右 = 远端版本"}
         {item.detectedAt ? `（检测于 ${item.detectedAt}）` : ""}
       </div>
       <div
@@ -279,7 +304,7 @@ function ConflictDetail({
           <ReactDiffViewer
             oldValue={item.localContent}
             newValue={item.remoteContent}
-            splitView
+            splitView={!compact}
             useDarkTheme={dark}
             compareMethod={DIFF_WORDS}
             leftTitle="本地版本"
@@ -297,7 +322,7 @@ function ConflictDetail({
           autoSize={{ minRows: 6, maxRows: 16 }}
         />
       </div>
-      <Space style={{ marginTop: 12 }}>
+      <Space style={{ marginTop: 12 }} wrap>
         <Button loading={resolving} onClick={() => onResolve("keep_local")}>
           用本地版本
         </Button>

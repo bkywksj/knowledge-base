@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { ShareConfigModal } from "@/components/config-share/ShareConfigModal";
 import { ImportConfigModal } from "@/components/config-share/ImportConfigModal";
+import { ConflictResolveModal } from "@/components/settings/ConflictResolveModal";
 import { exportSyncBackend, type Envelope } from "@/lib/configShare";
 import { Modal, Form, Input, Segmented, message } from "antd";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -152,6 +153,17 @@ export function MobileSync() {
   const [shareEnv, setShareEnv] = useState<Envelope | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [hostOpen, setHostOpen] = useState(false);
+  // 同步冲突：同一篇笔记电脑和手机都改过。以前手机端只在提示里写「N 冲突」，没地方处理
+  const [conflictCount, setConflictCount] = useState(0);
+  const [conflictOpen, setConflictOpen] = useState(false);
+
+  const refreshConflicts = useCallback(async () => {
+    try {
+      setConflictCount((await syncV1Api.listConflicts()).length);
+    } catch (e) {
+      console.error("[MobileSync] list conflicts failed:", e);
+    }
+  }, []);
 
   // 监听后端推/拉进度事件，渲染到对应 backend 卡片下
   useEffect(() => {
@@ -179,7 +191,8 @@ export function MobileSync() {
     } finally {
       setLoading(false);
     }
-  }, []);
+    void refreshConflicts();
+  }, [refreshConflicts]);
 
   useEffect(() => {
     void load();
@@ -346,6 +359,7 @@ export function MobileSync() {
       const r = await syncV1Api.push(id);
       message.success(
         `推送完成：上传 ${r.uploaded} · 删除 ${r.deletedRemote} · 跳过 ${r.skipped}` +
+          ((r.conflicts ?? 0) > 0 ? ` · ${r.conflicts} 篇两边都改过，未推送` : "") +
           (r.errors.length > 0 ? ` · ${r.errors.length} 错误` : ""),
       );
       await load();
@@ -498,6 +512,21 @@ export function MobileSync() {
           </span>
           <ChevronRight size={18} className="shrink-0" style={{ color: "var(--m-ink3)" }} />
         </button>
+        {conflictCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setConflictOpen(true)}
+            className="mb-3 flex w-full items-center gap-3 rounded-[var(--m-r-l)] px-3 py-3 text-left"
+            style={{ background: "var(--m-bad-soft)", color: "var(--m-bad)" }}
+          >
+            <AlertCircle size={20} className="shrink-0" />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-[15px] font-semibold">{conflictCount} 篇笔记两边都改过</span>
+              <span className="text-[12px]">这几篇暂不同步，点这里选留哪一份或合并</span>
+            </span>
+            <ChevronRight size={18} className="shrink-0" />
+          </button>
+        )}
         {loading ? (
           <div className="m-t-meta py-8 text-center">加载中…</div>
         ) : backends.length === 0 ? (
@@ -695,6 +724,17 @@ export function MobileSync() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImported={() => void load()}
+      />
+
+      {/* 同步冲突处理（和电脑端设置页同一个面板） */}
+      <ConflictResolveModal
+        open={conflictOpen}
+        onClose={() => {
+          setConflictOpen(false);
+          void refreshConflicts();
+          useAppStore.getState().bumpNotesRefresh();
+        }}
+        onChanged={() => void refreshConflicts()}
       />
     </div>
   );

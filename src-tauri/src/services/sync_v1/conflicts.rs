@@ -3,6 +3,7 @@
 //! V1 pull 在以下两种情况会把远端版本落地为冲突文件，本地保持原样：
 //! 1. 双方 `updated_at` 完全相同但内容 hash 不同（manifest diff 的 `conflicts` 集合）
 //! 2. 本地有未推送改动 + 远端也改了（pull.rs 的分歧检测兜底）
+//! 3. 本地较新、但远端相对上次同步也改过（[`hold_two_sided_edits`]，推送和拉取都会查）
 //!
 //! 冲突文件路径：`<app_data>/sync_conflicts/backend_<id>/<stable_id>_<ts>.md`
 //! （`<stable_id>` 是笔记 UUID；`<ts>` 是远端 `updated_at` 把 `:` 和空格换成 `-`）
@@ -17,10 +18,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::database::Database;
 use crate::error::AppError;
-use crate::models::NoteInput;
+use crate::models::{ManifestEntry, NoteInput, SyncManifestV1};
+
+use super::backend::SyncBackendImpl;
 
 /// 冲突文件夹相对 app_data_dir 的根目录名（与 commands/sync_v1.rs::sync_v1_pull 里保持一致）
 const CONFLICTS_ROOT: &str = "sync_conflicts";
+/// 冲突文件旁边记远端那一版 content_hash 的小文件扩展名：`<uuid>.remote_hash`
+const REMOTE_HASH_EXT: &str = "remote_hash";
 
 /// 一条待解决的同步冲突
 #[derive(Debug, Clone, Serialize)]
@@ -196,6 +201,9 @@ pub fn resolve_conflict(
     if encrypted {
         // 加密笔记不在此处合并：任何 resolution 都只是"忽略"——清掉这条笔记的冲突标记文件
         if let Some(backend_dir) = canon_path.parent() {
+            if let Some(id) = note_id {
+                acknowledge_remote_version(db, backend_dir, &stable_id, id);
+            }
             remove_conflict_files_for(backend_dir, &stable_id);
         }
         return Ok(());
@@ -289,9 +297,121 @@ pub fn resolve_conflict(
 
     // 删掉这条笔记的所有冲突文件（当前格式只有 <uuid>.md 一个，但早期版本会堆多个 <uuid>_<ts>.md）
     if let Some(backend_dir) = canon_path.parent() {
+        if let Some(id) = note_id {
+            acknowledge_remote_version(db, backend_dir, &stable_id, id);
+        }
         remove_conflict_files_for(backend_dir, &stable_id);
     }
     Ok(())
+}
+
+/// 用户处理完冲突 = 已经看过远端那一版：把「上次同步的版本」记成它。
+///
+/// 不记的话，选了「用本地」之后本地和远端相对上次同步仍然都不一样，下次同步又被
+/// [`hold_two_sided_edits`] 判成两边都改过，冲突永远处理不掉。
+/// 早期版本写的冲突文件没有 `.remote_hash`，这时什么都不做（照旧按时间先后同步）。
+fn acknowledge_remote_version(db: &Database, backend_dir: &Path, stable_id: &str, note_id: i64) {
+    let safe_id = stable_id.replace('/', "_");
+    let hash_file = backend_dir.join(format!("{}.{}", safe_id, REMOTE_HASH_EXT));
+    let Ok(hash) = std::fs::read_to_string(&hash_file) else {
+        return;
+    };
+    let backend_id = backend_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("backend_"))
+        .and_then(|s| s.parse::<i64>().ok());
+    let Some(backend_id) = backend_id else {
+        return;
+    };
+    if let Err(e) = db.set_remote_state_synced_hash(backend_id, note_id, hash.trim()) {
+        log::warn!("[sync_v1] 记录已处理的远端版本失败 (note {}): {}", note_id, e);
+    }
+}
+
+/// 本地、远端相对上次同步是不是都改过，而且改得不一样（纯函数，便于单测）。
+/// 从没同步过（没有 `last_synced`）的不算 —— 那时没有共同的起点，照旧按时间先后。
+pub(crate) fn is_two_sided_edit(local_hash: &str, remote_hash: &str, last_synced: Option<&str>) -> bool {
+    match last_synced {
+        Some(base) => local_hash != base && remote_hash != base && local_hash != remote_hash,
+        None => false,
+    }
+}
+
+/// 从 `to_push` 里摘出「本地较新，但远端相对上次同步也改过」的笔记：远端那一版落冲突文件，
+/// 本地保持原样，这篇这次既不推也不拉，等用户在冲突面板里处理。返回摘出的 stable_id。
+///
+/// 以前只比修改时间：手机上改过（哪怕只是打开时编辑器整理了格式、自动保存了一下），
+/// 修改时间就比电脑推上去的晚 → 拉取把它当「本地较新」直接跳过，界面还显示已是最新；
+/// 手机一推送更糟，电脑那边的改动在远端被整篇盖掉（群反馈：电脑推、手机拉，内容不一样）。
+#[allow(clippy::too_many_arguments)]
+pub fn hold_two_sided_edits(
+    db: &Database,
+    backend_id: i64,
+    backend: &dyn SyncBackendImpl,
+    remote: &SyncManifestV1,
+    to_push: &mut Vec<ManifestEntry>,
+    conflicts_dir: &Path,
+    errors: &mut Vec<String>,
+) -> Result<Vec<String>, AppError> {
+    if to_push.is_empty() {
+        return Ok(Vec::new());
+    }
+    let remote_map: std::collections::HashMap<&str, &ManifestEntry> = remote
+        .entries
+        .iter()
+        .filter(|e| !e.tombstone)
+        .map(|e| (e.stable_id.as_str(), e))
+        .collect();
+    let states = db.list_remote_state(backend_id)?;
+
+    let mut held: Vec<String> = Vec::new();
+    for le in to_push.iter() {
+        if le.tombstone {
+            continue;
+        }
+        let Some(re) = remote_map.get(le.stable_id.as_str()) else {
+            continue;
+        };
+        let Some(local_id) = db.get_note_id_by_stable_uuid(&le.stable_id)? else {
+            continue;
+        };
+        let base = states
+            .get(&local_id)
+            .filter(|s| !s.tombstone)
+            .map(|s| s.last_synced_hash.as_str());
+        if !is_two_sided_edit(&le.content_hash, &re.content_hash, base) {
+            continue;
+        }
+        match backend.get_note(&re.remote_path) {
+            Ok(Some(body)) => {
+                if let Err(e) =
+                    write_conflict_file(conflicts_dir, &le.stable_id, &body, Some(&re.content_hash))
+                {
+                    errors.push(format!("写冲突文件失败 ({}): {}", le.title, e));
+                }
+                log::warn!(
+                    "[sync_v1] 笔记 {} 两边都改过（本地较新），不推不拉，远端版本已落冲突文件",
+                    le.title
+                );
+                held.push(le.stable_id.clone());
+            }
+            // 远端正文不在了：没有可冲突的版本，照旧推送补上
+            Ok(None) => {}
+            Err(e) => {
+                // 读不到远端那一版，宁可这次先不推，也不能盲目盖掉它
+                errors.push(format!(
+                    "「{}」两边都改过，读取远端版本失败，本次先不推送：{}",
+                    le.title, e
+                ));
+                held.push(le.stable_id.clone());
+            }
+        }
+    }
+    if !held.is_empty() {
+        to_push.retain(|e| !held.contains(&e.stable_id));
+    }
+    Ok(held)
 }
 
 // ─── 冲突文件读写工具 ──────────────────────────────────────────
@@ -318,7 +438,8 @@ fn remove_conflict_files_for(backend_conflicts_dir: &Path, stable_id: &str) {
     };
     for ent in rd.flatten() {
         let p = ent.path();
-        if p.extension().and_then(|s| s.to_str()) != Some("md") {
+        let ext = p.extension().and_then(|s| s.to_str());
+        if ext != Some("md") && ext != Some(REMOTE_HASH_EXT) {
             continue;
         }
         if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
@@ -332,14 +453,23 @@ fn remove_conflict_files_for(backend_conflicts_dir: &Path, stable_id: &str) {
 /// 写一条笔记的冲突文件到 `<backend_conflicts_dir>/<stable_id>.md`（固定名，覆盖写）；
 /// 写前先清掉该笔记历史堆积的旧冲突文件。
 /// `backend_conflicts_dir` = `<app_data>/sync_conflicts/backend_<id>/`。
+/// `remote_hash`：远端这一版在 manifest 里的 content_hash，记在旁边的 `.remote_hash` 里，
+/// 用户处理完冲突时据此更新「上次同步的版本」（见 [`acknowledge_remote_version`]）。
 pub fn write_conflict_file(
     backend_conflicts_dir: &Path,
     stable_id: &str,
     body: &str,
+    remote_hash: Option<&str>,
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(backend_conflicts_dir)?;
     remove_conflict_files_for(backend_conflicts_dir, stable_id);
     let safe_id = stable_id.replace('/', "_");
+    if let Some(h) = remote_hash {
+        std::fs::write(
+            backend_conflicts_dir.join(format!("{}.{}", safe_id, REMOTE_HASH_EXT)),
+            h,
+        )?;
+    }
     std::fs::write(backend_conflicts_dir.join(format!("{}.md", safe_id)), body)
 }
 
@@ -376,6 +506,37 @@ mod tests {
         assert_eq!(sid, "11111111-2222-3333-4444-555555555555");
     }
 
+    // ───────── 两边都改过（本地较新）也算冲突 ─────────
+
+    #[test]
+    fn two_sided_edit_needs_both_sides_changed_since_last_sync() {
+        // 手机改了、电脑也改了 → 冲突（不管谁的修改时间晚）
+        assert!(is_two_sided_edit("phone", "pc", Some("base")));
+        // 只有本地改了 → 正常推送
+        assert!(!is_two_sided_edit("phone", "base", Some("base")));
+        // 只有远端改了（本地没动）→ 不算
+        assert!(!is_two_sided_edit("base", "pc", Some("base")));
+        // 两边改成了一样 → 不算
+        assert!(!is_two_sided_edit("same", "same", Some("base")));
+        // 从没同步过 → 没有共同起点，照旧按时间
+        assert!(!is_two_sided_edit("phone", "pc", None));
+    }
+
+    #[test]
+    fn write_conflict_file_records_and_cleans_remote_hash() {
+        let dir = std::env::temp_dir().join("kb_sync_v1_conflict_hash_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let sid = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+        write_conflict_file(&dir, sid, "body", Some("h_remote")).unwrap();
+        let hash_file = dir.join(format!("{}.{}", sid, REMOTE_HASH_EXT));
+        assert_eq!(std::fs::read_to_string(&hash_file).unwrap(), "h_remote");
+        // 处理完冲突会连同 .remote_hash 一起清掉，不留残档
+        remove_conflict_files_for(&dir, sid);
+        assert!(!hash_file.exists());
+        assert!(!dir.join(format!("{}.md", sid)).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // ───────── 修 Bug：冲突文件堆积（固定名 + 清理旧文件）─────────
 
     #[test]
@@ -398,7 +559,7 @@ mod tests {
         std::fs::write(dir.join(format!("{}_2026-05-11-09-00-00.md", sid)), "old2").unwrap();
         std::fs::write(dir.join("22222222-2222-2222-2222-222222222222.md"), "other").unwrap();
 
-        write_conflict_file(&dir, sid, "newest").unwrap();
+        write_conflict_file(&dir, sid, "newest", None).unwrap();
 
         let names: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
@@ -421,7 +582,7 @@ mod tests {
         );
 
         // 再写一次 → 覆盖，不堆积
-        write_conflict_file(&dir, sid, "newest2").unwrap();
+        write_conflict_file(&dir, sid, "newest2", None).unwrap();
         let mine = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
