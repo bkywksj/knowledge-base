@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Image } from "antd";
 import { useIsMobile } from "@/hooks/useIsMobile";
 
@@ -17,13 +17,18 @@ import { useIsMobile } from "@/hooks/useIsMobile";
  *
  * 手机端用单击：双击不是触屏习惯，第一下点击会把光标放进正文、弹出键盘、页面跟着滚，
  * 第二下就落到了别的图上（用户反馈：想看第一张，结果打开了第二张）。
+ * 但习惯双击的用户还是会点两下：第一下已打开大图，第二下落在还在放大动画里的浮层空白处，
+ * 大图一闪就关了（实测复现）。所以打开后很短一段时间内的「关闭」一律忽略。
  */
+const IGNORE_CLOSE_MS = 500;
+
 export function ImageLightbox({
   containerRef,
 }: {
   containerRef: RefObject<HTMLElement | null>;
 }) {
   const [src, setSrc] = useState<string | null>(null);
+  const openedAtRef = useRef(0);
   const isMobile = useIsMobile();
 
   useEffect(() => {
@@ -45,6 +50,7 @@ export function ImageLightbox({
       e.stopPropagation();
       // 手机上点图会让正文获得焦点、弹出键盘，收起来，免得看图时页面在底下乱跳
       if (isMobile) (document.activeElement as HTMLElement | null)?.blur();
+      openedAtRef.current = Date.now();
       setSrc(url);
     };
 
@@ -63,7 +69,10 @@ export function ImageLightbox({
       preview={{
         visible: !!src,
         onVisibleChange: (v) => {
-          if (!v) setSrc(null);
+          if (v) return;
+          // 手机上双击的第二下会立刻点到浮层空白处，别让它把刚打开的大图关掉
+          if (isMobile && Date.now() - openedAtRef.current < IGNORE_CLOSE_MS) return;
+          setSrc(null);
         },
       }}
     />
