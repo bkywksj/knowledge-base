@@ -40,6 +40,7 @@ import {
 import { imageApi, videoApi } from "@/lib/api";
 import { toKbAsset } from "@/lib/assetUrl";
 import { parseEmbedUrl, SUPPORTED_PROVIDERS } from "./embedVideoProviders";
+import { insertBlockNodes } from "./insertBlockNodes";
 
 export interface SlashCommandItem {
   /** 唯一 key，用于 React 列表渲染 */
@@ -635,21 +636,17 @@ function createMediaSlashItems(
         });
         if (!selected) return;
         const paths = Array.isArray(selected) ? selected : [selected];
+        // 先全部落盘再一次性插入：逐张 insertContent 会让后一张顶掉前一张（见 insertBlockNodes）
+        const nodes = [];
         for (const filePath of paths) {
           try {
             const relPath = await imageApi.saveFromPath(noteId, filePath);
-            editor
-              .chain()
-              .focus()
-              .insertContent({
-                type: "imageResize",
-                attrs: { src: toKbAsset(relPath) },
-              })
-              .run();
+            nodes.push({ type: "imageResize", attrs: { src: toKbAsset(relPath) } });
           } catch (e) {
             message.error(`图片插入失败: ${e}`);
           }
         }
+        insertBlockNodes(editor, nodes);
       },
     },
     {
@@ -676,24 +673,22 @@ function createMediaSlashItems(
         });
         if (!selected) return;
         const paths = Array.isArray(selected) ? selected : [selected];
+        const nodes = [];
         for (const filePath of paths) {
           try {
             const relPath = await videoApi.saveFromPath(noteId, filePath);
-            editor
-              .chain()
-              .focus()
-              .insertContent({
-                type: "video",
-                attrs: {
-                  src: toKbAsset(relPath),
-                  id: Math.random().toString(36).slice(2, 10),
-                },
-              })
-              .run();
+            nodes.push({
+              type: "video",
+              attrs: {
+                src: toKbAsset(relPath),
+                id: Math.random().toString(36).slice(2, 10),
+              },
+            });
           } catch (e) {
             message.error(`视频插入失败: ${e}`);
           }
         }
+        insertBlockNodes(editor, nodes);
       },
     },
     {

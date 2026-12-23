@@ -49,6 +49,7 @@ import { fileToBase64 } from "@/lib/quickNote";
 import { toKbAsset, toKbAssetHref } from "@/lib/assetUrl";
 import { SUPPORTED_PROVIDERS } from "@/components/editor/embedVideoProviders";
 import { TiptapEditor } from "@/components/editor/TiptapEditor";
+import { insertBlockNodes } from "@/components/editor/insertBlockNodes";
 import { ActionSheet, type ActionSheetItem } from "@/components/mobile/ActionSheet";
 import { EditorInsertSheet } from "@/components/mobile/EditorInsertSheet";
 import { FolderPickerSheet } from "@/components/mobile/FolderPickerSheet";
@@ -484,15 +485,18 @@ export function MobileNoteEditor() {
   async function insertImages(files: FileList | null) {
     const n = noteRef.current;
     if (!files || !n || !editor) return;
+    // 先全部落盘再一次性插入：逐张 insertContent 会让后一张顶掉前一张（见 insertBlockNodes）
+    const nodes = [];
     for (const file of Array.from(files)) {
       try {
         const base64 = await fileToBase64(file);
         const rel = await imageApi.save(n.id, file.name, base64);
-        editor.chain().focus().insertContent({ type: "imageResize", attrs: { src: toKbAsset(rel) } }).run();
+        nodes.push({ type: "imageResize", attrs: { src: toKbAsset(rel) } });
       } catch (e) {
         message.error(`图片插入失败: ${e}`);
       }
     }
+    insertBlockNodes(editor, nodes);
     if (imageInputRef.current) imageInputRef.current.value = "";
     if (cameraInputRef.current) cameraInputRef.current.value = "";
   }
@@ -501,18 +505,16 @@ export function MobileNoteEditor() {
   async function insertVideos(files: FileList | null) {
     const n = noteRef.current;
     if (!files || !n || !editor) return;
+    const nodes = [];
     for (const file of Array.from(files)) {
       try {
         const rel = await videoApi.save(n.id, file.name, new Uint8Array(await file.arrayBuffer()));
-        editor
-          .chain()
-          .focus()
-          .insertContent({ type: "video", attrs: { src: toKbAsset(rel), id: Math.random().toString(36).slice(2, 10) } })
-          .run();
+        nodes.push({ type: "video", attrs: { src: toKbAsset(rel), id: Math.random().toString(36).slice(2, 10) } });
       } catch (e) {
         message.error(`视频插入失败: ${e}`);
       }
     }
+    insertBlockNodes(editor, nodes);
     if (videoInputRef.current) videoInputRef.current.value = "";
   }
 

@@ -77,6 +77,7 @@ import { CompareNotesButton } from "./CompareNotesButton";
 import { parseEmbedUrl, SUPPORTED_PROVIDERS } from "./embedVideoProviders";
 import { useFormatPainter } from "./useFormatPainter";
 import { mergeParagraphs, splitHardBreaks } from "./lineBreakCleanup";
+import { insertBlockNodes } from "./insertBlockNodes";
 import { PluginKey } from "@tiptap/pm/state";
 import type { DecorationSet } from "@tiptap/pm/view";
 import { createFakeSelectionPlugin, setFakeSelection } from "./fakeSelection";
@@ -378,17 +379,17 @@ export function EditorToolbar({ editor, noteId, ensureNoteId, onOpenSearch }: To
     });
     if (!selected) return;
     const paths = Array.isArray(selected) ? selected : [selected];
+    // 先全部落盘再一次性插入：逐张 insertContent 会让后一张顶掉前一张（见 insertBlockNodes）
+    const nodes = [];
     for (const filePath of paths) {
       try {
         const relPath = await imageApi.saveFromPath(effectiveNoteId, filePath);
-        editor.chain().focus().insertContent({
-          type: "imageResize",
-          attrs: { src: toKbAsset(relPath) },
-        }).run();
+        nodes.push({ type: "imageResize", attrs: { src: toKbAsset(relPath) } });
       } catch (e) {
         message.error(`图片插入失败: ${e}`);
       }
     }
+    insertBlockNodes(editor, nodes);
   }
 
   /**
@@ -462,17 +463,19 @@ export function EditorToolbar({ editor, noteId, ensureNoteId, onOpenSearch }: To
     });
     if (!selected) return;
     const paths = Array.isArray(selected) ? selected : [selected];
+    const nodes = [];
     for (const filePath of paths) {
       try {
         const relPath = await videoApi.saveFromPath(effectiveNoteId, filePath);
-        editor.chain().focus().insertContent({
+        nodes.push({
           type: "video",
           attrs: { src: toKbAsset(relPath), id: Math.random().toString(36).slice(2, 10) },
-        }).run();
+        });
       } catch (e) {
         message.error(`视频插入失败: ${e}`);
       }
     }
+    insertBlockNodes(editor, nodes);
   }
 
   /** 嵌入网络视频：解析 URL → iframe 节点。
