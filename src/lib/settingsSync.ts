@@ -203,6 +203,20 @@ export function decide(localHash: string, st: CategoryState | undefined, remote:
   return "none";
 }
 
+/**
+ * 弹窗处理完一个分类后要不要把本机结果推出去：
+ * 本机在上次同步后自己改过（有上次的状态且指纹变了），并且选完后和远端还不一样。
+ * 不推的话，「这次不用」保留下来的本机改动别的设备永远收不到（直到本机再改一次）
+ */
+export function shouldPushAfterPrompt(
+  prev: CategoryState | undefined,
+  localHashBefore: string,
+  localHashAfter: string,
+  remoteHash: string,
+): boolean {
+  return !!prev && prev.hash !== localHashBefore && localHashAfter !== remoteHash;
+}
+
 function asRecord(d: CategoryData | null | undefined): Record<string, unknown> {
   return d && !Array.isArray(d) ? d : {};
 }
@@ -610,6 +624,8 @@ export async function runSettingsSync(
     await saveState(backendId, state);
 
     if (toAsk.length > 0) {
+      // 本机在上次同步后也改过（两边都改了）：用户选完后本机的值要推出去，见 shouldPushAfterPrompt
+      const before = new Map(toAsk.map((c) => [c, { prev: state[c], hash: local[c]!.hash }]));
       const items = toAsk.flatMap((c) =>
         diffCategory(c, local[c]!.data, profile.categories[c]!.data, state[c]?.seen ?? null),
       );
@@ -631,12 +647,32 @@ export async function runSettingsSync(
         result.applied = r.applied;
         result.errors.push(...r.errors);
       }
-      // 不管应用了几项，这个远端版本都算处理过了；本机指纹按应用后的重新算，
-      // 这样没勾的项保持本机值，也不会因此反过来把本机值推回去
+      // 不管应用了几项，这个远端版本都算处理过了；本机指纹按应用后的重新算。
+      // 只有本机自己也改过时才把选完的结果推出去（「保留我的」）；本机没改过、只是没勾的项不推，
+      // 免得新设备第一次同步点了「这次不用」就把别的设备的设置盖掉
+      const pushBack: { c: SettingsSyncCategory; data: CategoryData; hash: string }[] = [];
       for (const c of toAsk) {
         const data = await collectLocal(c);
+        const hash = contentHash(data);
         const remote = profile.categories[c]!;
-        state[c] = { hash: contentHash(data), remoteAt: remote.updatedAt, seen: remote.data };
+        state[c] = { hash, remoteAt: remote.updatedAt, seen: remote.data };
+        const b = before.get(c)!;
+        if (shouldPushAfterPrompt(b.prev, b.hash, hash, remote.hash)) pushBack.push({ c, data, hash });
+      }
+      if (pushBack.length > 0) {
+        // 用户在弹窗前可能停了很久：重读一遍远端，期间别的设备又改过的分类这次不推（下次同步再问）
+        const fresh = parseProfile(await syncV1Api.readSettings(backendId));
+        if (fresh) {
+          const now = new Date().toISOString();
+          const device = deviceLabel();
+          const ok = pushBack.filter(({ c }) => fresh.categories[c]?.updatedAt === profile.categories[c]!.updatedAt);
+          for (const { c, data, hash } of ok) fresh.categories[c] = { updatedAt: now, device, hash, data };
+          if (ok.length > 0) {
+            await syncV1Api.writeSettings(backendId, JSON.stringify({ ...fresh, version: 1 }));
+            for (const { c, data, hash } of ok) state[c] = { hash, remoteAt: now, seen: data };
+            result.uploaded.push(...ok.map((x) => x.c));
+          }
+        }
       }
       await saveState(backendId, state);
     }

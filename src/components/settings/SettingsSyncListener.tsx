@@ -121,7 +121,9 @@ export function SettingsSyncListener() {
               const k = itemKey(it);
               return (
                 <div key={k} style={{ padding: "3px 0" }}>
+                  {/* 两行排：名称一行、取值一行。取值很长（模型地址）时折行，勾选框靠顶、不被挤扁（global.css .kb-setsync-item） */}
                   <Checkbox
+                    className="kb-setsync-item"
                     checked={checked.has(k)}
                     onChange={(e) => {
                       const next = new Set(checked);
@@ -130,10 +132,10 @@ export function SettingsSyncListener() {
                       setChecked(next);
                     }}
                   >
-                    <span>{it.label}</span>
-                    <span style={{ fontSize: 12, opacity: 0.7, marginLeft: 8, wordBreak: "break-all" }}>
+                    <div>{it.label}</div>
+                    <div style={{ fontSize: 12, opacity: 0.7, wordBreak: "break-all", lineHeight: 1.5 }}>
                       本机 {it.local} → {it.remote}
-                    </span>
+                    </div>
                   </Checkbox>
                 </div>
               );

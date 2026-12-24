@@ -43,6 +43,7 @@ export function SettingsSyncOptions({ compact = false }: { compact?: boolean }) 
         {SETTINGS_SYNC_CATEGORIES.map((c) => (
           <Checkbox
             key={c.key}
+            className="kb-setsync-item"
             disabled={!enabled}
             checked={enabled?.has(c.key) ?? false}
             onChange={(e) => void toggle(c.key, e.target.checked)}

@@ -6,6 +6,7 @@ import {
   diffCategory,
   formatValue,
   parseProfile,
+  shouldPushAfterPrompt,
   stableStringify,
   type AiModelSync,
   type CategoryState,
@@ -53,6 +54,21 @@ describe("decide", () => {
     expect(decide("h2", st("h1", "t1"), remote("h1", "t1"))).toBe("upload");
     // 用户上次拒绝了远端版本：本机没变就不再问也不上传
     expect(decide("mine", st("mine", "t1"), remote("theirs", "t1"))).toBe("none");
+  });
+});
+
+describe("shouldPushAfterPrompt", () => {
+  it("两边都改过、用户保留本机 → 推本机的出去", () => {
+    expect(shouldPushAfterPrompt(st("old", "t0"), "mine", "mine", "theirs")).toBe(true);
+  });
+  it("用户全部应用了远端 → 不推", () => {
+    expect(shouldPushAfterPrompt(st("old", "t0"), "mine", "theirs", "theirs")).toBe(false);
+  });
+  it("本机没改过，只是没勾 → 不推", () => {
+    expect(shouldPushAfterPrompt(st("mine", "t0"), "mine", "mine", "theirs")).toBe(false);
+  });
+  it("新设备第一次同步点「这次不用」→ 不推，不盖别的设备", () => {
+    expect(shouldPushAfterPrompt(undefined, "mine", "mine", "theirs")).toBe(false);
   });
 });
 

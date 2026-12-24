@@ -10684,3 +10684,18 @@ main.ant-layout-content:has(.kb-home) {
     display: none;
   }
 }
+
+/* 设置同步确认弹窗 / 「同步设置」勾选项：文字会折行（名称 + 说明、模型地址）。
+   antd 默认把勾选框垂直居中且允许收缩，文字一长就被挤成一条竖线，这里固定尺寸、靠顶对齐 */
+.kb-setsync-item.ant-checkbox-wrapper {
+  align-items: flex-start;
+}
+.kb-setsync-item .ant-checkbox {
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 3px;
+  top: 0;
+}
+.kb-setsync-item > span:last-child {
+  min-width: 0;
+}
