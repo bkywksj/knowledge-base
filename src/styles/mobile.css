@@ -374,7 +374,8 @@
   padding: 0;
   min-height: 55vh;
   font-size: 16px;
-  line-height: 1.85;
+  /* 行距跟「我的 → 正文排版」走（默认 1.8，原来写死 1.85，设置改了也不生效） */
+  line-height: var(--editor-line-height, 1.8);
   color: var(--m-ink);
 }
 /* 查找条（PC 的 SearchReplaceBar，从搜索结果带 ?q= 进来会自动展开）：
@@ -491,10 +492,10 @@
 .m-editor-body .tiptap > :first-child { margin-top: 0; }
 /* 段落 / 列表间距与电脑端一致（global.css 的 .editor-content-area 那组规则手机端用不上）：
    原来手机只吃到通用的 .tiptap p { margin: 0.45em 0 }，段与段之间比电脑端挤（用户反馈）。
-   段间距同样跟「设置 → 段间距」走 */
+   段间距同样跟「设置 → 段间距」（手机：我的 → 正文排版）走，列表 / 待办整块之后的留白也跟着 */
 .m-editor-body .tiptap p { margin: 0 0 var(--editor-paragraph-spacing, 1.05em); }
 .m-editor-body .tiptap ol,
-.m-editor-body .tiptap ul { margin: 0 0 1.05em; }
+.m-editor-body .tiptap ul { margin: 0 0 var(--editor-paragraph-spacing, 1.05em); }
 .m-editor-body .tiptap li { margin: 0.25em 0; }
 .m-editor-body .tiptap li > p { margin: 0; }
 /* 行内代码：14px、凹陷底、6 圆角（原型 code.rounded-md） */

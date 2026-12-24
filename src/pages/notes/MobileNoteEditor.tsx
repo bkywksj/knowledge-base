@@ -4,6 +4,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  Baseline,
   Bold,
   ChevronLeft,
   CirclePlus,
@@ -139,6 +140,8 @@ export function MobileNoteEditor() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [insertOpen, setInsertOpen] = useState(false);
+  /** 格式条上方的文字颜色条 */
+  const [colorBarOpen, setColorBarOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -897,6 +900,52 @@ export function MobileNoteEditor() {
         style={{ paddingBottom: !showFormatBar && !keyboardInset ? "env(safe-area-inset-bottom, 0px)" : 0 }}
       />
 
+      {/* 文字颜色条：点格式条的「文字颜色」后叠在它上方。按钮同样拦 pointerdown，
+          键盘不收、选区不丢（开成底部面板会抢焦点，键盘收起再弹一次） */}
+      {showFormatBar && colorBarOpen && (
+        <div
+          className="m-hscroll flex h-12 shrink-0 items-center gap-1 px-2"
+          style={{ background: "var(--m-page)", borderTop: "0.5px solid var(--m-hair)" }}
+          role="toolbar"
+          aria-label="文字颜色"
+        >
+          <button
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => {
+              editor.chain().focus().unsetColor().run();
+              setColorBarOpen(false);
+            }}
+            className="m-tapx shrink-0 rounded-full px-3 text-[13px]"
+            style={{ height: 30, background: "var(--m-well)", color: "var(--m-ink)" }}
+          >
+            默认
+          </button>
+          {TEXT_COLORS.map((c) => {
+            const cur = (editor.getAttributes("textStyle").color as string | undefined)?.toLowerCase();
+            return (
+              <button
+                key={c}
+                type="button"
+                aria-label={`文字颜色 ${c}`}
+                aria-pressed={cur === c}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  editor.chain().focus().setColor(c).run();
+                  setColorBarOpen(false);
+                }}
+                className="flex h-11 w-9 shrink-0 items-center justify-center"
+              >
+                <span
+                  className="block h-[26px] w-[26px] rounded-full"
+                  style={{ background: c, boxShadow: cur === c ? "0 0 0 2px var(--m-page), 0 0 0 4px var(--m-accent)" : "inset 0 0 0 1px rgba(0,0,0,0.08)" }}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* 键盘上方的格式条：常用项钉住、可横滑（阅读 / 源码 / 只读时不显示） */}
       {showFormatBar && (
         <div
@@ -936,6 +985,10 @@ export function MobileNoteEditor() {
           </FmtBtn>
           <FmtBtn label="高亮" active={editor.isActive("highlight")} onClick={() => editor.chain().focus().toggleHighlight().run()}>
             <Highlighter size={20} />
+          </FmtBtn>
+          {/* 文字颜色：图标下划线显示光标处当前颜色；点开 / 收起上方的颜色条 */}
+          <FmtBtn label="文字颜色" active={colorBarOpen} onClick={() => setColorBarOpen((v) => !v)}>
+            <Baseline size={20} style={{ color: (editor.getAttributes("textStyle").color as string | undefined) || undefined }} />
           </FmtBtn>
           {/* 对齐：一个按钮轮换 左 → 居中 → 右（格式条放不下三个），图标显示当前对齐方式；PC 工具栏同一套 TextAlign */}
           <FmtBtn
@@ -1127,6 +1180,12 @@ export function MobileNoteEditor() {
     </div>
   );
 }
+
+/**
+ * 手机格式条的文字颜色：电脑端工具栏「常用」那组去掉黑 / 白 / 浅灰 ——
+ * 黑、白在深色 / 浅色主题下会看不见，要恢复正常颜色用「默认」（跟随主题）
+ */
+const TEXT_COLORS = ["#8c8c8c", "#ff4d4f", "#fa8c16", "#d4b106", "#52c41a", "#1677ff", "#722ed1", "#eb2f96"];
 
 /** 格式条按钮：pointerdown 阻止默认 —— 否则点按钮会让编辑器失焦、键盘收起、选区丢失 */
 function FmtBtn({

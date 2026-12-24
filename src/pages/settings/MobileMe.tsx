@@ -21,6 +21,7 @@ import {
   Plug,
   RefreshCw,
   Sparkles,
+  Type,
 } from "lucide-react";
 import {
   systemApi,
@@ -38,7 +39,14 @@ import {
   type MobileUpdateInfo,
   type SyncBackend,
 } from "@/types";
-import { useAppStore, type ActiveView } from "@/store";
+import {
+  useAppStore,
+  type ActiveView,
+  EDITOR_FONT_DEFAULTS,
+  EDITOR_LINE_HEIGHT_OPTIONS,
+  EDITOR_PARAGRAPH_SPACING_OPTIONS,
+  EDITOR_PARAGRAPH_SPACING_LABELS,
+} from "@/store";
 import { relativeTime } from "@/lib/utils";
 import { themes, type ThemeMeta } from "@/theme/tokens";
 import { MOBILE_TAB_REGISTRY, type MobileTabKey } from "@/lib/mobileTabRegistry";
@@ -86,6 +94,10 @@ export function MobileMe() {
   const [backends, setBackends] = useState<SyncBackend[] | null>(null);
   const [version, setVersion] = useState<string>("");
   const [themeOpen, setThemeOpen] = useState(false);
+  /** 正文排版：行距 / 段间距（和电脑端「设置 → 行距 / 段间距」同一份偏好、同一组 CSS 变量） */
+  const [typographyOpen, setTypographyOpen] = useState(false);
+  const editorLineHeight = useAppStore((s) => s.editorLineHeight);
+  const editorParagraphSpacing = useAppStore((s) => s.editorParagraphSpacing);
   /** 阅读模式左右滑切换笔记 */
   const [swipeNav, setSwipeNav] = useState(isSwipeNavEnabled);
   const [modelsOpen, setModelsOpen] = useState(false);
@@ -440,6 +452,14 @@ export function MobileMe() {
           <MRow icon={<Palette size={20} style={iconStyle} />} chevron right={currentTheme?.label} onClick={() => setThemeOpen(true)}>
             外观与主题
           </MRow>
+          <MRow
+            icon={<Type size={20} style={iconStyle} />}
+            chevron
+            right={`行距 ${editorLineHeight.toFixed(1)} · 段距 ${EDITOR_PARAGRAPH_SPACING_LABELS[editorParagraphSpacing] ?? `${editorParagraphSpacing}em`}`}
+            onClick={() => setTypographyOpen(true)}
+          >
+            正文排版
+          </MRow>
           <MRow icon={<Sparkles size={20} style={iconStyle} />} chevron right={`${counts.modelCount} 个`} onClick={() => setModelsOpen(true)}>
             模型服务
           </MRow>
@@ -528,6 +548,38 @@ export function MobileMe() {
             </div>
           </div>
         ))}
+      </MSheet>
+
+      {/* 正文排版：选了立刻生效（存进 store、写 CSS 变量），面板不关，方便两项一起调 */}
+      <MSheet
+        open={typographyOpen}
+        title="正文排版"
+        caption="行距管段内行与行，段间距管段与段（含列表、待办）；只影响这台手机的显示"
+        onClose={() => setTypographyOpen(false)}
+        cancelText="完成"
+      >
+        <div className="m-t-cap mb-1.5 px-1">行距</div>
+        <div className="m-group">
+          {EDITOR_LINE_HEIGHT_OPTIONS.map((h) => (
+            <PickRow
+              key={h}
+              label={h === EDITOR_FONT_DEFAULTS.lineHeight ? `${h.toFixed(1)}（默认）` : h.toFixed(1)}
+              active={editorLineHeight === h}
+              onClick={() => useAppStore.getState().setEditorLineHeight(h)}
+            />
+          ))}
+        </div>
+        <div className="m-t-cap mt-3 mb-1.5 px-1">段间距</div>
+        <div className="m-group">
+          {EDITOR_PARAGRAPH_SPACING_OPTIONS.map((v) => (
+            <PickRow
+              key={v}
+              label={`${EDITOR_PARAGRAPH_SPACING_LABELS[v] ?? `${v}em`}${v === EDITOR_FONT_DEFAULTS.paragraphSpacing ? "（默认）" : ""}`}
+              active={editorParagraphSpacing === v}
+              onClick={() => useAppStore.getState().setEditorParagraphSpacing(v)}
+            />
+          ))}
+        </div>
       </MSheet>
 
       <ActionSheet
