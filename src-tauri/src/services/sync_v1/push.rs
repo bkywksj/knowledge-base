@@ -489,7 +489,14 @@ pub fn push<R: Runtime, E: Emitter<R>>(
     // 本机所有 unique sha256 → has_attachment 远端 → 缺失的 put_attachment 上传。
     // 顺序在 manifest 写入之前：保证 manifest 公布的 hash 都已经在远端，
     // 避免拉端拿到 manifest 后 get_attachment 失败。
-    let local_attachments = db.list_all_unique_attachments().unwrap_or_default();
+    // 只被临时打开的 .md 引用的附件默认不上传（同 manifest::exclude_local_scratch）
+    let scratch_only = manifest::scratch_only_attachment_hashes(db);
+    let local_attachments: Vec<_> = db
+        .list_all_unique_attachments()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| !scratch_only.contains(&a.sha256_hex))
+        .collect();
     let total_attach = local_attachments.len();
     for (idx, att) in local_attachments.iter().enumerate() {
         let _ = emitter.emit(

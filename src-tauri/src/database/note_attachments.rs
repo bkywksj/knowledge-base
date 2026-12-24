@@ -181,6 +181,33 @@ impl Database {
         Ok(paths)
     }
 
+    /// 临时笔记（「临时打开」的外部 .md）引用的附件，给「不同步临时文件」用：
+    /// - 第一项：**只**被临时笔记引用的 hash（不上传、不进 manifest）
+    /// - 第二项：临时笔记引用的路径（和正式笔记共用的 hash 照常同步，但不带这些路径）
+    pub fn scratch_attachment_refs(
+        &self,
+    ) -> Result<(std::collections::HashSet<String>, std::collections::HashSet<String>), AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Custom(e.to_string()))?;
+        let only: std::collections::HashSet<String> = conn
+            .prepare(
+                "SELECT a.sha256_hex FROM note_attachments a JOIN notes n ON n.id = a.note_id
+                 GROUP BY a.sha256_hex HAVING MIN(n.is_scratch) = 1",
+            )?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?;
+        let paths: std::collections::HashSet<String> = conn
+            .prepare(
+                "SELECT a.local_rel_path FROM note_attachments a JOIN notes n ON n.id = a.note_id
+                 WHERE n.is_scratch = 1",
+            )?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?;
+        Ok((only, paths))
+    }
+
     /// 按 sha256 反查本地路径（任取一条）
     ///
     /// 同 hash 多 path 时返回第一条 — pull 端写入 `sync_in/<hash>.<ext>` 不依赖此查找；
@@ -249,6 +276,25 @@ mod tests {
             )
             .unwrap_or(false);
         assert!(exists, "v37 应创建 note_attachments 表");
+    }
+
+    /// 只被临时笔记引用的 hash 才算「临时独有」；和正式笔记共用的不算，但临时那边的路径要列出来
+    #[test]
+    fn scratch_attachment_refs_split() {
+        let (db, normal) = setup();
+        let scratch = db
+            .create_note(&NoteInput { title: "临时".into(), content: "y".into(), folder_id: None })
+            .unwrap()
+            .id;
+        db.set_note_scratch(scratch, true).unwrap();
+        db.upsert_attachment_ref(scratch, "kb_assets/images/9/only.png", "h-only", 1, None).unwrap();
+        db.upsert_attachment_ref(scratch, "kb_assets/images/9/shared.png", "h-shared", 1, None).unwrap();
+        db.upsert_attachment_ref(normal, "kb_assets/images/1/shared.png", "h-shared", 1, None).unwrap();
+        db.upsert_attachment_ref(normal, "kb_assets/images/1/n.png", "h-normal", 1, None).unwrap();
+        let (only, paths) = db.scratch_attachment_refs().unwrap();
+        assert_eq!(only.into_iter().collect::<Vec<_>>(), vec!["h-only".to_string()]);
+        assert!(paths.contains("kb_assets/images/9/shared.png") && paths.contains("kb_assets/images/9/only.png"));
+        assert_eq!(paths.len(), 2);
     }
 
     #[test]

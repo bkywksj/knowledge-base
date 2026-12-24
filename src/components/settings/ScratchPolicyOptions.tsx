@@ -49,7 +49,7 @@ export function ScratchPolicyOptions() {
         >
           同步到其它设备
           <span style={{ fontSize: 12, opacity: 0.6, marginLeft: 8 }}>
-            关掉后已经同步过去的不会从其它设备上删除，只是不再更新
+            含文中的图片附件；关掉后已经同步过去的不会从其它设备上删除，只是不再更新
           </span>
         </Checkbox>
         <Checkbox

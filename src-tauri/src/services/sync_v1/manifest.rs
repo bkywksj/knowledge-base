@@ -701,7 +701,31 @@ pub fn exclude_local_scratch(db: &Database, local: &mut SyncManifestV1) -> std::
     }
     let ids = local.entries.iter().filter(|e| e.is_scratch).map(|e| e.stable_id.clone()).collect();
     local.entries.retain(|e| !e.is_scratch);
+    // 附件：只被临时笔记引用的不进清单（push 也不上传，见 push.rs）；和正式笔记共用的照常，
+    // 但去掉临时笔记那边的路径，别的设备拉下来不会在那些位置落文件
+    match db.scratch_attachment_refs() {
+        Ok((only, paths)) => {
+            local.attachments.retain(|a| !only.contains(&a.hash));
+            for a in local.attachments.iter_mut() {
+                if a.paths.iter().any(|p| paths.contains(p)) {
+                    let kept: Vec<String> = a.paths.iter().filter(|p| !paths.contains(*p)).cloned().collect();
+                    if !kept.is_empty() {
+                        a.paths = kept;
+                    }
+                }
+            }
+        }
+        Err(e) => log::warn!("[manifest] 读取临时笔记附件失败（附件照常同步）: {e}"),
+    }
     ids
+}
+
+/// push 上传附件前用：关了「同步临时打开的文件」时，只被临时笔记引用的附件 hash（不上传）
+pub fn scratch_only_attachment_hashes(db: &Database) -> std::collections::HashSet<String> {
+    if crate::services::scratch_policy::get(db).sync {
+        return Default::default();
+    }
+    db.scratch_attachment_refs().map(|(only, _)| only).unwrap_or_default()
 }
 
 impl ManifestDiff {
@@ -2459,6 +2483,26 @@ mod tests {
         let mut local2 = manifest(vec![scratch_entry("s-local", "2026-12-24 10:00:00")]);
         assert!(exclude_local_scratch(&db, &mut local2).is_empty());
         assert_eq!(local2.entries.len(), 1);
+    }
+
+    /// 关着同步临时文件：只被临时笔记引用的附件不进清单，共用的保留但去掉临时那边的路径
+    #[test]
+    fn scratch_attachments_excluded_from_manifest() {
+        use crate::models::NoteInput;
+        let db = Database::init(":memory:").unwrap();
+        let mk = |t: &str| db.create_note(&NoteInput { title: t.into(), content: "x".into(), folder_id: None }).unwrap().id;
+        let (normal, scratch) = (mk("正式"), mk("临时"));
+        db.set_note_scratch(scratch, true).unwrap();
+        db.upsert_attachment_ref(scratch, "kb_assets/images/s/only.png", "h-only", 1, None).unwrap();
+        db.upsert_attachment_ref(scratch, "kb_assets/images/s/shared.png", "h-shared", 1, None).unwrap();
+        db.upsert_attachment_ref(normal, "kb_assets/images/n/shared.png", "h-shared", 1, None).unwrap();
+        let mut m = compute_local_manifest(&db, "t", "h").unwrap();
+        assert_eq!(m.attachments.len(), 2);
+        exclude_local_scratch(&db, &mut m);
+        assert_eq!(m.attachments.len(), 1, "只被临时笔记引用的不进清单");
+        assert_eq!(m.attachments[0].hash, "h-shared");
+        assert_eq!(m.attachments[0].paths, vec!["kb_assets/images/n/shared.png".to_string()]);
+        assert_eq!(scratch_only_attachment_hashes(&db).into_iter().collect::<Vec<_>>(), vec!["h-only".to_string()]);
     }
 
     /// 存量修复：两端时间相同，远端是临时、本地不是 → 拉一次补上标记
