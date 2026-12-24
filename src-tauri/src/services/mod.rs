@@ -105,6 +105,7 @@ pub mod search;
 #[cfg(desktop)]
 pub mod shortcut;
 pub mod skills;
+pub mod scratch_policy;
 pub mod snapshot;
 pub mod source_file;
 pub mod source_writeback;

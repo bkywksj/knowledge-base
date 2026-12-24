@@ -230,7 +230,9 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
 
     // v73：升级后第一次同步，先把本地与远端同名同位置的文件夹配成同一个 uuid，再算本地 manifest
     super::folder_sync::adopt_remote_folder_ids(db, &remote.folders)?;
-    let local = manifest::compute_local_manifest(db, app_version, device)?;
+    let mut local = manifest::compute_local_manifest(db, app_version, device)?;
+    // 临时打开的外部 .md 默认不同步（同 push）：远端的旧副本不拉回来盖本地
+    let local_scratch = manifest::exclude_local_scratch(db, &mut local);
 
     let _ = emitter.emit(
         event_name,
@@ -243,6 +245,9 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
         },
     );
     let mut diff = manifest::diff_manifests(&local, &remote);
+    if !crate::services::scratch_policy::get(db).sync {
+        diff.drop_scratch(&local, &local_scratch);
+    }
 
     // 本地较新、但远端相对上次同步也改过的：以前当「本地较新」静默跳过，用户看到的是
     // 「已是最新」、内容却和另一端不一样。现在把远端版本落冲突文件，计入冲突数

@@ -65,6 +65,10 @@ fn old_content_for_snapshot(db: &Database, note_id: i64) -> Option<String> {
 /// 返回是否真的存了。任何失败都只记日志并返回 false —— 快照是保险措施，
 /// 绝不能因为它出问题而让用户的保存动作失败。
 pub fn capture_auto(db: &Database, note_id: i64) -> bool {
+    // 临时打开的外部 .md 默认不存历史版本（原文件就在磁盘上），见 services::scratch_policy
+    if !crate::services::scratch_policy::get(db).snapshot && db.get_note_scratch(note_id).unwrap_or(false) {
+        return false;
+    }
     // 先做时间窗判断再读正文：白板每次保存都会走这里，而正文动辄几百 KB，
     // 绝大多数调用都会被节流挡掉 —— 不该为了挡掉的这些去拉一遍整块画布
     let last_hash = match db.latest_snapshot_stamp(note_id, None) {
@@ -370,6 +374,20 @@ mod tests {
         }
         assert!(!capture_auto(&db, id));
         assert!(db.list_note_snapshots(id, None).unwrap().is_empty());
+    }
+
+    /// 临时打开的外部 .md：默认不存自动快照，设置里打开后照常存；手动存档不受影响
+    #[test]
+    fn scratch_note_follows_policy() {
+        use crate::services::scratch_policy::{self, ScratchPolicy};
+        let db = mem_db();
+        let id = new_note(&db, "临时改了几处");
+        db.set_note_scratch(id, true).unwrap();
+        assert!(!capture_auto(&db, id), "默认不存");
+        assert!(capture_manual(&db, id).unwrap(), "手动存档照常");
+        db.delete_note_snapshots(id).unwrap();
+        scratch_policy::set(&db, &ScratchPolicy { sync: false, snapshot: true }).unwrap();
+        assert!(capture_auto(&db, id), "打开后照常存");
     }
 
     /// 刚建出来还没画过的白板没什么好留的。

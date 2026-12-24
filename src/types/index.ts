@@ -1787,6 +1787,14 @@ export interface PromptTemplateInput {
 
 export type SyncBackendKind = "local" | "webdav" | "s3" | "lan";
 
+/** 临时打开的外部 .md 的处理方式，对应 Rust `services::scratch_policy::ScratchPolicy`（默认都关） */
+export interface ScratchPolicy {
+  /** 同步到其它设备 */
+  sync: boolean;
+  /** 自动保存历史版本 */
+  snapshot: boolean;
+}
+
 /** 来同步过的设备，对应 Rust `services::lan_sync::LanClient`。令牌共用，这只是「谁来过」的记录 */
 export interface LanClient {
   /** 对方设备名（手机是机型名）；旧版客户端不带，为空串 */

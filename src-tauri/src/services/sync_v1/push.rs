@@ -164,7 +164,12 @@ pub fn push<R: Runtime, E: Emitter<R>>(
         local = manifest::compute_local_manifest(db, app_version, device)?;
     }
 
+    // 临时打开的外部 .md 默认不同步：摘出本地 manifest（合并写远端时也就不会带上），diff 里也跳过
+    let local_scratch = manifest::exclude_local_scratch(db, &mut local);
     let mut diff = manifest::diff_manifests(&local, &remote);
+    if !crate::services::scratch_policy::get(db).sync {
+        diff.drop_scratch(&local, &local_scratch);
+    }
 
     // 两边都改过的笔记不推：以前本地修改时间晚就整篇盖掉远端，另一端的改动直接丢了。
     // 远端版本落冲突文件，等用户处理；正常「本地较新」的照旧推

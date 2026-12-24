@@ -47,6 +47,7 @@ import { ShareConfigModal } from "@/components/config-share/ShareConfigModal";
 import { ImportConfigModal } from "@/components/config-share/ImportConfigModal";
 import { ConflictResolveModal } from "@/components/settings/ConflictResolveModal";
 import { SettingsSyncOptions } from "@/components/settings/SettingsSyncOptions";
+import { ScratchPolicyOptions } from "@/components/settings/ScratchPolicyOptions";
 import { confirmHeldDeletions, heldDeletionsText } from "@/lib/syncGuards";
 import { exportSyncBackend, type Envelope } from "@/lib/configShare";
 import type {
@@ -787,6 +788,12 @@ export function SyncV1Section() {
         style={{ border: `1px solid ${token.colorBorderSecondary}` }}
       >
         <SettingsSyncOptions />
+      </div>
+      <div
+        className="mt-3 rounded-lg px-3 py-3"
+        style={{ border: `1px solid ${token.colorBorderSecondary}` }}
+      >
+        <ScratchPolicyOptions />
       </div>
 
       <Modal

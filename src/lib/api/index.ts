@@ -147,6 +147,7 @@ import type {
   NoteSnapshotMeta,
   NoteSnapshot,
   SnapshotUsage,
+  ScratchPolicy,
   NoteExcerpt,
   UpdaterSnapshot,
 } from "@/types";
@@ -513,6 +514,12 @@ export const whiteboardApi = {
    */
   noteExcerpts: (noteIds: number[]) =>
     invoke<NoteExcerpt[]>("get_note_excerpts", { noteIds }),
+};
+
+/** 临时打开的外部 .md：要不要同步到其它设备、要不要存历史版本（默认都关） */
+export const scratchPolicyApi = {
+  get: () => invoke<ScratchPolicy>("get_scratch_policy"),
+  set: (policy: ScratchPolicy) => invoke<ScratchPolicy>("set_scratch_policy", { policy }),
 };
 
 /** T-003 隐藏笔记专用 API（/hidden 页面） */

@@ -1415,6 +1415,8 @@ pub fn run() {
             commands::snapshot::list_note_snapshots,
             commands::snapshot::get_note_snapshot,
             commands::snapshot::create_note_snapshot,
+            commands::scratch_policy::get_scratch_policy,
+            commands::scratch_policy::set_scratch_policy,
             commands::snapshot::restore_note_snapshot,
             commands::snapshot::get_snapshot_usage,
             commands::snapshot::clear_note_snapshots,

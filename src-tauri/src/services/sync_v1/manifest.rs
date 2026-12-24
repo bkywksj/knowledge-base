@@ -692,6 +692,35 @@ pub struct ConflictPair {
     pub remote: ManifestEntry,
 }
 
+/// 设置里关了「同步临时打开的文件」（默认关，见 services::scratch_policy）时：
+/// 把本地临时笔记从本地 manifest 摘掉（推送合并时就不会写进远端 manifest），返回摘掉的 stable_id。
+/// 开着时原样返回空集。算完本地 manifest、diff 之前调用；diff 之后再调 [`ManifestDiff::drop_scratch`]
+pub fn exclude_local_scratch(db: &Database, local: &mut SyncManifestV1) -> std::collections::HashSet<String> {
+    if crate::services::scratch_policy::get(db).sync {
+        return Default::default();
+    }
+    let ids = local.entries.iter().filter(|e| e.is_scratch).map(|e| e.stable_id.clone()).collect();
+    local.entries.retain(|e| !e.is_scratch);
+    ids
+}
+
+impl ManifestDiff {
+    /// 配合 [`exclude_local_scratch`]（只在关了同步临时文件时调）：
+    /// - 本机的临时笔记不推也不拉 —— 本地 manifest 里没有它，diff 会把远端的旧副本当成「远端独有」
+    ///   要拉下来盖掉本地（甚至按远端删除标记删本地），这里拦掉
+    /// - 远端独有的临时笔记（别的设备临时打开的）也不拉；本地已有的正式笔记照常
+    pub fn drop_scratch(&mut self, local: &SyncManifestV1, local_scratch: &std::collections::HashSet<String>) {
+        let local_ids: std::collections::HashSet<&str> = local.entries.iter().map(|e| e.stable_id.as_str()).collect();
+        let skip = |e: &ManifestEntry| {
+            local_scratch.contains(&e.stable_id) || (e.is_scratch && !local_ids.contains(e.stable_id.as_str()))
+        };
+        self.to_push.retain(|e| !local_scratch.contains(&e.stable_id));
+        self.to_pull.retain(|e| !skip(e));
+        self.to_delete_local.retain(|e| !skip(e));
+        self.conflicts.retain(|c| !skip(&c.remote));
+    }
+}
+
 /// T-S013 / P0-2：合并本地 manifest 与远端 manifest（push 末尾写远端前用）
 ///
 /// 算法：以 `stable_id` 为键 outer-join：
@@ -2391,6 +2420,45 @@ mod tests {
             .unwrap();
         let m = compute_local_manifest(&db, "test", "host").unwrap();
         assert!(m.entries.iter().find(|e| e.stable_id == uuid).unwrap().is_scratch);
+    }
+
+    /// 关了「同步临时打开的文件」（默认）：本机临时笔记不推不拉，远端独有的临时笔记也不拉，正式笔记照常
+    #[test]
+    fn scratch_excluded_from_sync_by_default() {
+        let db = Database::init(":memory:").unwrap();
+        let mut local = manifest(vec![
+            scratch_entry("s-local", "2026-12-24 10:00:00"),
+            entry("n-local", "a", "h1", "2026-12-24 10:00:00", false),
+        ]);
+        let mut remote_old_copy = scratch_entry("s-local", "2026-12-24 11:00:00");
+        remote_old_copy.content_hash = "old".into();
+        let mut remote_tomb = entry("s-local2", "x", "h", "2026-12-24 11:00:00", true);
+        remote_tomb.is_scratch = true;
+        let remote = manifest(vec![
+            remote_old_copy,
+            remote_tomb,
+            scratch_entry("s-remote-only", "2026-12-24 09:00:00"),
+            entry("n-remote", "b", "h2", "2026-12-24 09:00:00", false),
+        ]);
+        let excluded = exclude_local_scratch(&db, &mut local);
+        assert_eq!(excluded.len(), 1);
+        assert_eq!(local.entries.len(), 1, "本地临时笔记不进 manifest，合并写远端时也就带不上");
+        let mut d = diff_manifests(&local, &remote);
+        d.drop_scratch(&local, &excluded);
+        assert_eq!(d.to_push.iter().map(|e| e.stable_id.as_str()).collect::<Vec<_>>(), vec!["n-local"]);
+        assert_eq!(d.to_pull.iter().map(|e| e.stable_id.as_str()).collect::<Vec<_>>(), vec!["n-remote"]);
+        assert!(d.to_delete_local.is_empty());
+        assert!(d.conflicts.is_empty());
+
+        // 打开开关：恢复以前的行为，临时笔记照常参与
+        crate::services::scratch_policy::set(
+            &db,
+            &crate::services::scratch_policy::ScratchPolicy { sync: true, snapshot: false },
+        )
+        .unwrap();
+        let mut local2 = manifest(vec![scratch_entry("s-local", "2026-12-24 10:00:00")]);
+        assert!(exclude_local_scratch(&db, &mut local2).is_empty());
+        assert_eq!(local2.entries.len(), 1);
     }
 
     /// 存量修复：两端时间相同，远端是临时、本地不是 → 拉一次补上标记
