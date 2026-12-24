@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <!-- AgileCast Logo：与软件 IconFactory::brandMark 同一套 120×120 几何（琥珀金对角渐变底板 + 白 C 环 + 白圆角播放三角） -->
+  <defs>
+    <linearGradient id="ac-plate" x1="6" y1="6" x2="114" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#E8890C"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="108" height="108" rx="26" fill="url(#ac-plate)"/>
+  <path d="M92.08 43.66 A36 36 0 1 0 92.08 76.34" fill="none" stroke="#FFFFFF" stroke-width="12"/>
+  <path d="M50 47 L74 60 L50 73 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round"/>
+</svg>

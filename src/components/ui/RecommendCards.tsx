@@ -16,8 +16,58 @@ import workstationLogo from "@/assets/promo/workstation.svg";
 import agileshotLogo from "@/assets/promo/agileshot.png";
 import storyloomLogo from "@/assets/promo/storyloom.png";
 import officiaLogo from "@/assets/promo/officia.svg";
+import agilecastLogo from "@/assets/promo/agilecast.svg";
+import aibidLogo from "@/assets/promo/aibid.svg";
 
 const { Title, Text, Paragraph } = Typography;
+
+/** 详情弹窗内容（新产品往这里加数据即可，不用再写一个 Modal） */
+interface PromoDetail {
+  logo: string;
+  name: string;
+  desc: string;
+  subtitle: string;
+  /** 三栏统计：[数值, 说明] */
+  stats: [string, string][];
+  /** 标签：[颜色, 文字] */
+  tags: [string, string][];
+  /** 特性：[标题, 描述] */
+  features: [string, string][];
+  url: string;
+}
+
+const DETAILS: Record<"agilecast" | "aibid", PromoDetail> = {
+  agilecast: {
+    logo: agilecastLogo,
+    name: "AgileCast · AI 录屏工具",
+    desc: "录完就是成片，还能让 AI 替你录教程",
+    subtitle: "录屏 · 自动字幕 · 剪掉口误停顿 · AI 写稿配音录教程",
+    stats: [["自动字幕", "摘要 / 章节"], ["AI 剪辑", "口癖 / 停顿 / 说错"], ["MCP", "Claude Code / Codex"]],
+    tags: [["orange", "Qt 6"], ["blue", "C++20"], ["cyan", "MCP"], ["purple", "Windows"], ["green", "macOS"]],
+    features: [
+      ["停下录制，字幕章节自动出", "AI 识别字幕、生成摘要与章节，字幕可改、可导出 .srt"],
+      ["口误停顿替你找好", "列出静音、口癖和说错重说的地方，勾选要剪的再导出；原片不会被覆盖"],
+      ["一句话让 AI 录一集教程", "接上 Claude Code / Codex，AI 自己写稿、配音、逐步录制并合成，哪步不满意只重录哪步"],
+      ["和 AgileShot 搭档", "AgileShot 负责点击、输入、截图，AgileCast 负责录制和出片；录像存在本机"],
+    ],
+    url: "https://agilecast.ruoyi.plus",
+  },
+  aibid: {
+    logo: aibidLogo,
+    name: "AI 标书工作站",
+    desc: "评分点逐条对上，废标项提前拦住",
+    subtitle: "解析招标文件 · 生成投标正文 · 偏离表 · 交标前体检 · 导出 Word",
+    stats: [["7 天", "免费试用"], ["逐条应答", "评分点 / 废标项"], ["本机", "业务数据存放"]],
+    tags: [["purple", "Windows"], ["green", "macOS"], ["blue", "Linux"], ["orange", "Local-first"]],
+    features: [
+      ["招标文件自动拆解", "导入 PDF / Word / OFD，抽出评分点、废标项和格式要求，每条都能点回原文核对"],
+      ["按评分点成稿", "按大纲逐章生成正文，插入资质、业绩等素材，右侧实时显示哪些评分点还没应答"],
+      ["交标前体检", "占位符没填、★ 条款负偏离、评分点漏答，在导出前就提示"],
+      ["公司底牌留在本机", "招标文件、企业资料和正文都存本机，AI 调用由本机直连你选的服务商"],
+    ],
+    url: "https://aibid.ruoyi.plus",
+  },
+};
 
 /**
  * 推荐应用卡片网格 + 对应详情弹窗
@@ -35,6 +85,7 @@ export function RecommendCards() {
   const [agileshotOpen, setAgileshotOpen] = useState(false);
   const [storyloomOpen, setStoryloomOpen] = useState(false);
   const [officiaOpen, setOfficiaOpen] = useState(false);
+  const [detail, setDetail] = useState<PromoDetail | null>(null);
 
   /** 卡片清单：顺序 / 名称 / 副标题与 v4 原型 RECOMMEND 一一对应，open 打开各自详情弹窗 */
   const items: { key: string; logo: string; name: string; desc: string; open: () => void }[] = [
@@ -45,7 +96,9 @@ export function RecommendCards() {
     { key: "sigil", logo: sigilLogo, name: "Sigil · AI 凭据金库", desc: "让 AI 帮你干活，但永远拿不到你的密钥", open: () => setSigilOpen(true) },
     { key: "reeve", logo: reeveLogo, name: "Reeve · 服务器庄园总管", desc: "你持钥，AI 借道 —— AI 操作服务器却拿不到密码私钥", open: () => setReeveOpen(true) },
     { key: "agileshot", logo: agileshotLogo, name: "AgileShot · 截图标注工具", desc: "AI 时代的桌面截图与标注工具", open: () => setAgileshotOpen(true) },
+    { key: "agilecast", logo: DETAILS.agilecast.logo, name: DETAILS.agilecast.name, desc: DETAILS.agilecast.desc, open: () => setDetail(DETAILS.agilecast) },
     { key: "storyloom", logo: storyloomLogo, name: "StoryLoom · 故事织机", desc: "面向网文作者的本地 AI 创作工作台", open: () => setStoryloomOpen(true) },
+    { key: "aibid", logo: DETAILS.aibid.logo, name: DETAILS.aibid.name, desc: DETAILS.aibid.desc, open: () => setDetail(DETAILS.aibid) },
     // Officia：同生态 Java 文档处理开发套件，面向做集成的开发者
     { key: "officia", logo: officiaLogo, name: "Officia · Java 文档处理套件", desc: "零依赖 · 支持 JDK 8u161+ · Office 无损转 PDF + 在线编辑", open: () => setOfficiaOpen(true) },
   ];
@@ -831,6 +884,72 @@ export function RecommendCards() {
             授权定价 ¥1288 起
           </Button>
         </div>
+      </Modal>
+
+      {/* AgileCast / AI 标书工作站 详情弹窗（共用一个，内容取 DETAILS） */}
+      <Modal
+        title={null}
+        open={!!detail}
+        onCancel={() => setDetail(null)}
+        footer={[
+          <Button key="close" onClick={() => setDetail(null)}>关闭</Button>,
+          <Button key="site" type="primary" onClick={() => detail && openUrl(detail.url)}>
+            访问官网
+          </Button>,
+        ]}
+        width={520}
+      >
+        {detail && (
+          <>
+            <div style={{ textAlign: "center", paddingTop: 8, paddingBottom: 12 }}>
+              <img src={detail.logo} alt="" style={{ width: 44, height: 44, objectFit: "contain" }} />
+              <Title level={4} style={{ margin: "12px 0 4px" }}>
+                {detail.name}
+              </Title>
+              <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+                {detail.subtitle}
+              </Paragraph>
+              <div style={{ display: "flex", justifyContent: "center", gap: 24 }}>
+                {detail.stats.map(([num, label]) => (
+                  <div key={label} style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 18, fontWeight: 700, color: "var(--ant-color-primary)" }}>{num}</div>
+                    <Text type="secondary" style={{ fontSize: 11 }}>
+                      {label}
+                    </Text>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center", marginBottom: 8 }}>
+                {detail.tags.map(([color, text]) => (
+                  <Tag key={text} color={color}>
+                    {text}
+                  </Tag>
+                ))}
+              </div>
+              {detail.features.map(([title, desc]) => (
+                <div
+                  key={title}
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 6,
+                    background: "var(--ant-color-bg-layout)",
+                    border: "1px solid var(--ant-color-border)",
+                  }}
+                >
+                  <Text strong style={{ fontSize: 13 }}>
+                    {title}
+                  </Text>
+                  <br />
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {desc}
+                  </Text>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </Modal>
     </>
   );
