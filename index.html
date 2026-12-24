@@ -9,6 +9,8 @@
 
   <body>
     <div id="root"></div>
+    <!-- 启动兜底：系统 WebView 太旧、模块跑不起来时提示原因，不再白屏（见文件头注释） -->
+    <script src="/boot-guard.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

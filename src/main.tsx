@@ -117,6 +117,11 @@ window.addEventListener(
 // 真正挂载 React。抽成函数：无论前面的主题 / 启动锁初始化成功与否都必须执行，避免任一
 // 步骤失败导致整页白屏（历史上 then 链无 .catch，初始化 reject 就永不渲染 → 看似闪退）。
 function renderApp() {
+  // 告诉 public/boot-guard.js 模块已正常跑到这里，不用再弹「界面没能加载出来」；
+  // 它若因初始化慢已经弹出来了，这里收掉
+  const guardWin = window as Window & { __kbBooted?: boolean };
+  guardWin.__kbBooted = true;
+  document.getElementById("kb-boot-guard")?.remove();
   try {
     const rootEl = document.getElementById("root");
     if (!rootEl) throw new Error("根节点 #root 不存在，无法挂载应用");
