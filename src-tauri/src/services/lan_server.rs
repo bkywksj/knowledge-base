@@ -17,7 +17,7 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use axum::Router;
+use axum::{Extension, Router};
 use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -28,8 +28,8 @@ use crate::error::AppError;
 use crate::services::sync_v1::backend::SyncBackendImpl;
 use crate::services::sync_v1::backend_local::LocalPathBackend;
 use crate::services::sync_v1::lan_protocol::{
-    token_eq, validate_hash, validate_rel_path, LeaseResponse, ServerInfo, API_PREFIX, LEASE_HEADER,
-    LEASE_TTL_SECS, MAX_BODY_BYTES,
+    token_eq, validate_hash, validate_rel_path, LeaseResponse, ServerInfo, API_PREFIX, CLIENT_NAME_HEADER,
+    LEASE_HEADER, LEASE_TTL_SECS, MAX_BODY_BYTES,
 };
 
 // ─── 库级租约 ─────────────────────────────────
@@ -130,7 +130,15 @@ pub struct StartParams {
     pub lease: VaultLease,
     /// 手机写过数据并归还租约后调用：电脑端据此立即把中转库合并进自己的库
     pub on_client_wrote: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// 有设备来连（探测 / 开始一次同步）时调用，参数是（设备名, 对方 IP）。旧版客户端不带设备名，传空串
+    pub on_client_seen: Option<ClientSeenFn>,
 }
+
+pub type ClientSeenFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// 连接对端 IP（每个连接注入一次，处理函数按需取）
+#[derive(Clone)]
+struct PeerIp(String);
 
 /// 运行中的服务；drop 不会停服，要显式 [`shutdown`](Self::shutdown)
 pub struct RunningLanServer {
@@ -161,6 +169,7 @@ struct AppCtx {
     device_name: String,
     lease: VaultLease,
     on_client_wrote: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_client_seen: Option<ClientSeenFn>,
 }
 
 type Ctx = State<Arc<AppCtx>>;
@@ -189,6 +198,7 @@ pub async fn start(params: StartParams) -> Result<RunningLanServer, AppError> {
         device_name: params.device_name,
         lease: params.lease,
         on_client_wrote: params.on_client_wrote,
+        on_client_seen: params.on_client_seen,
     });
     let app = router(ctx);
 
@@ -212,7 +222,7 @@ pub async fn start(params: StartParams) -> Result<RunningLanServer, AppError> {
                 },
             };
             let acceptor = acceptor.clone();
-            let app = app.clone();
+            let app = app.clone().layer(Extension(PeerIp(peer.ip().to_canonical().to_string())));
             let cancel_conn = cancel_task.clone();
             tokio::spawn(async move {
                 // 握手失败多半是对方证书指纹对不上（不是配对过的手机）或者被扫端口，记一笔不报错
@@ -322,8 +332,21 @@ struct PathQuery {
     path: String,
 }
 
-async fn ping(State(ctx): Ctx, headers: HeaderMap) -> HResult {
+/// 记下来连的设备（只在探测和申请租约时调：一次同步各一两次，不是每个请求都记）
+fn note_client(ctx: &AppCtx, headers: &HeaderMap, peer: &PeerIp) {
+    let Some(cb) = &ctx.on_client_seen else { return };
+    let name = headers
+        .get(CLIENT_NAME_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| urlencoding::decode(v).ok())
+        .map(|s| s.trim().chars().take(64).collect::<String>())
+        .unwrap_or_default();
+    cb(&name, &peer.0);
+}
+
+async fn ping(State(ctx): Ctx, Extension(peer): Extension<PeerIp>, headers: HeaderMap) -> HResult {
     auth(&ctx, &headers)?;
+    note_client(&ctx, &headers, &peer);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -332,8 +355,9 @@ async fn info(State(ctx): Ctx, headers: HeaderMap) -> HResult {
     Ok(json(&ServerInfo { device_name: ctx.device_name.clone(), protocol: 1 }))
 }
 
-async fn lease_acquire(State(ctx): Ctx, headers: HeaderMap) -> HResult {
+async fn lease_acquire(State(ctx): Ctx, Extension(peer): Extension<PeerIp>, headers: HeaderMap) -> HResult {
     auth(&ctx, &headers)?;
+    note_client(&ctx, &headers, &peer);
     match ctx.lease.try_acquire("lan-client") {
         Some(lease_id) => Ok(json(&LeaseResponse { lease_id, ttl_secs: LEASE_TTL_SECS })),
         None => Err(err(StatusCode::CONFLICT, "vault busy")),
@@ -444,6 +468,7 @@ mod tests {
         fingerprint: String,
         lease: VaultLease,
         wrote_calls: Arc<std::sync::atomic::AtomicUsize>,
+        seen: Arc<Mutex<Vec<(String, String)>>>,
     }
 
     impl Drop for Fixture {
@@ -461,6 +486,7 @@ mod tests {
         let token = crate::services::sync_v1::lan_protocol::random_token();
         let lease = VaultLease::new(Duration::from_secs(LEASE_TTL_SECS));
         let wrote_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
         let server = rt
             .block_on(start(StartParams {
                 vault_root: root.join("vault"),
@@ -475,9 +501,13 @@ mod tests {
                         n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
                 })),
+                on_client_seen: Some(Arc::new({
+                    let s = seen.clone();
+                    move |name: &str, ip: &str| s.lock().unwrap().push((name.to_string(), ip.to_string()))
+                })),
             }))
             .unwrap();
-        Fixture { _rt: rt, server, root, token, fingerprint, lease, wrote_calls }
+        Fixture { _rt: rt, server, root, token, fingerprint, lease, wrote_calls, seen }
     }
 
     /// 不等待的客户端：租约被占时立即报错，测互斥用
@@ -683,6 +713,7 @@ mod tests {
             identity: generate_identity().unwrap(),
             lease: VaultLease::new(Duration::from_secs(5)),
             on_client_wrote: None,
+            on_client_seen: None,
         };
         let first = rt.block_on(start(params("127.0.0.1:0".parse().unwrap()))).unwrap();
         let addr = first.addr;
@@ -691,6 +722,20 @@ mod tests {
         let second = rt.block_on(start(params(addr))).expect("同一端口应能马上重启");
         rt.block_on(second.shutdown());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn host_learns_client_name_and_ip() {
+        let f = fixture();
+        let c = client(&f);
+        c.test_connection().unwrap();
+        c.begin_session().unwrap();
+        c.end_session();
+        let seen = f.seen.lock().unwrap().clone();
+        // 选地址时探测一次、test_connection 本身一次、申请租约一次；数据请求不记
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        let me = crate::services::lan_sync::device_name();
+        assert!(seen.iter().all(|(n, ip)| n == &me && ip == "127.0.0.1"), "{seen:?}");
     }
 
     #[test]

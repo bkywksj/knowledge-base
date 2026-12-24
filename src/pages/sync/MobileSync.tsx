@@ -35,6 +35,7 @@ import type {
   WebDavConfig,
 } from "@/types";
 import { relativeTime } from "@/lib/utils";
+import { findSamePairing, lanAddress, uniqueLanName } from "@/lib/lanBackend";
 import { MNavBar } from "@/components/mobile/primitives";
 import { QrScanner } from "@/components/mobile/QrScanner";
 import { MobileLanHostSheet } from "@/components/mobile/MobileLanHostSheet";
@@ -292,7 +293,22 @@ export function MobileSync() {
           message.warning("请先扫描电脑上的配对二维码");
           return;
         }
-        input = { kind: "lan" as const, name: values.name.trim(), configJson: JSON.stringify(cfg) };
+        let name = values.name.trim();
+        if (editingId === null && lanPair) {
+          // 同一台主机重新扫码（换了 IP / 重新生成过配对码）：更新原来的源。
+          // 再加一个的话两个源指向同一个库，列表里还是两个同名的，分不清哪个能用
+          const same = findSamePairing(backends, lanPair.fp);
+          if (same) {
+            await syncV1Api.updateBackend(same.id, { kind: "lan", name: same.name, configJson: JSON.stringify(cfg) });
+            message.success(`已更新原来的「${same.name}」，没有重复添加`);
+            setEditorOpen(false);
+            await load();
+            return;
+          }
+          // 两台不同的主机同名：名字后面带上地址
+          name = uniqueLanName(name, lanPair.hosts, backends.map((b) => b.name));
+        }
+        input = { kind: "lan" as const, name, configJson: JSON.stringify(cfg) };
       } else if (formKind === "s3") {
         // 编辑时 secretKey 留空 = 保留原密钥（后端按 configJson 缺失字段处理）
         const cfg: S3Config = {
@@ -782,6 +798,9 @@ function BackendCard({
   const lastPush = backend.lastPushTs ? relativeTime(backend.lastPushTs) : "从未";
   const lastPull = backend.lastPullTs ? relativeTime(backend.lastPullTs) : "从未";
   const secondary = { background: "var(--m-well)", color: "var(--m-ink)" };
+  // 局域网源显示主机地址：两台主机同名时靠它区分。名字里已经带了地址（同名自动加的）就不再重复，免得把名字挤没
+  const addr = lanAddress(backend);
+  const lanAddr = addr && !backend.name.includes(addr.split(":")[0]) ? addr : null;
   return (
     <div className="rounded-[var(--m-r-xl)] p-4" style={{ background: "var(--m-surface)" }}>
       <div className="flex items-start gap-3">
@@ -796,6 +815,11 @@ function BackendCard({
             <span className="m-tag shrink-0 uppercase" style={{ background: "var(--m-well)", color: "var(--m-ink2)" }}>
               {backend.kind}
             </span>
+            {lanAddr && (
+              <span className="m-t-cap min-w-0 truncate" style={{ color: "var(--m-ink3)" }}>
+                {lanAddr}
+              </span>
+            )}
             {backend.enabled ? (
               <CheckCircle2 size={14} className="shrink-0" style={{ color: "var(--m-ok)" }} aria-label="已启用" />
             ) : (

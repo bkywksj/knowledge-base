@@ -164,6 +164,15 @@ export function MobileLanHostSheet({ open, onClose }: { open: boolean; onClose: 
                 ? `最近收到对方改动：${relativeTime(status.lastClientSync)}`
                 : "还没有设备同步过"}
             </div>
+            {!!status?.clients?.length && (
+              <div className="m-t-cap w-full">
+                已连过来的设备：
+                {status.clients
+                  .slice(0, 5)
+                  .map((c) => `${c.name || "旧版本设备"}（${relativeTime(c.lastSeen)}）`)
+                  .join("、")}
+              </div>
+            )}
             {status?.hostLastError && (
               <div className="m-t-cap w-full break-all" style={{ color: "var(--m-bad)" }}>
                 合并对方改动失败：{status.hostLastError}

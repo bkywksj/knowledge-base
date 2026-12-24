@@ -1787,6 +1787,16 @@ export interface PromptTemplateInput {
 
 export type SyncBackendKind = "local" | "webdav" | "s3" | "lan";
 
+/** 来同步过的设备，对应 Rust `services::lan_sync::LanClient`。令牌共用，这只是「谁来过」的记录 */
+export interface LanClient {
+  /** 对方设备名（手机是机型名）；旧版客户端不带，为空串 */
+  name: string;
+  ip: string;
+  /** 本地时间 YYYY-MM-DD HH:MM:SS */
+  firstSeen: string;
+  lastSeen: string;
+}
+
 /** 局域网同步（手机 ↔ 本机）状态，对应 Rust `services::lan_sync::LanSyncStatus` */
 export interface LanSyncStatus {
   enabled: boolean;
@@ -1803,6 +1813,8 @@ export interface LanSyncStatus {
   lastClientSync: string | null;
   /** 「本机中转」源最近一次同步失败的错误 */
   hostLastError: string | null;
+  /** 来同步过的设备，最近连接的在前 */
+  clients: LanClient[];
   /** 本机所有可选的 IPv4 网卡（已按自动模式的推荐顺序排好） */
   interfaces: LanInterface[];
   /** 用户指定的网卡名；null = 自动 */

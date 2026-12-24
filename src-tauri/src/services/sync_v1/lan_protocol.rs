@@ -14,6 +14,10 @@ pub const API_PREFIX: &str = "/kb-lan/v1";
 /// 写操作携带的租约 id 头
 pub const LEASE_HEADER: &str = "x-kb-lease";
 
+/// 客户端设备名（URL 编码，头里只能放 ASCII）。主机据此在「已配对设备」里列出谁来同步过；
+/// 只是展示用，不参与鉴权（令牌是共用的）。旧版客户端不带
+pub const CLIENT_NAME_HEADER: &str = "x-kb-client";
+
 /// 租约多久没续就自动失效：手机同步中途断网 / 被杀，不至于把库锁死
 pub const LEASE_TTL_SECS: u64 = 120;
 

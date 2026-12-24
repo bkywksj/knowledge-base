@@ -33,6 +33,12 @@ pub const KEY_BACKEND_ID: &str = "lan_sync.backend_id";
 pub const KEY_LAST_CLIENT_SYNC: &str = "lan_sync.last_client_sync";
 /// 用户指定的网卡名（空 = 自动）。存网卡名不存 IP：DHCP 换了地址网卡名不变，选择依然有效
 pub const KEY_IFACE: &str = "lan_sync.iface";
+/// 来同步过的设备列表（JSON 数组，见 [`LanClient`]）
+pub const KEY_CLIENTS: &str = "lan_sync.clients";
+/// 最多记多少台设备（按最近连接时间保留）
+const MAX_CLIENTS: usize = 20;
+/// 同一台设备多久内重复来连不再写库（申请租约忙时每秒重试一次）
+const CLIENT_RECORD_THROTTLE: Duration = Duration::from_secs(30);
 
 /// 默认端口：避开常见开发端口；被占用时用户可在设置里改
 pub const DEFAULT_PORT: u16 = 47321;
@@ -80,6 +86,8 @@ pub struct LanSyncStatus {
     pub last_client_sync: Option<String>,
     /// 「本机中转」源最近一次同步失败的错误（合并手机改动失败时用户在这里能看到）
     pub host_last_error: Option<String>,
+    /// 来同步过的设备，最近连接的在前
+    pub clients: Vec<LanClient>,
     /// 本机所有可选的 IPv4 网卡（自动模式下的推荐顺序）
     pub interfaces: Vec<LanInterface>,
     /// 用户指定的网卡名；None = 自动
@@ -100,6 +108,62 @@ pub struct LanInterface {
     pub is_private: bool,
     /// 出口网卡（默认路由）
     pub is_default_route: bool,
+}
+
+/// 一台来同步过的设备。令牌是共用的，这里只是「谁来过」的记录，不是逐台授权
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanClient {
+    /// 对方的设备名（手机是机型名）；旧版客户端不带，为空串，按 IP 区分
+    pub name: String,
+    pub ip: String,
+    /// 本地时间 `YYYY-MM-DD HH:MM:SS`
+    pub first_seen: String,
+    pub last_seen: String,
+}
+
+pub fn list_clients(db: &Database) -> Vec<LanClient> {
+    serde_json::from_str(&get(db, KEY_CLIENTS)).unwrap_or_default()
+}
+
+fn save_clients(db: &Database, list: &[LanClient]) -> Result<(), AppError> {
+    db.set_config(KEY_CLIENTS, &serde_json::to_string(list).map_err(|e| AppError::Custom(e.to_string()))?)
+}
+
+/// 同一设备：有名字按名字认（换了 IP 还是它），没名字（旧版）按 IP 认
+fn same_client(c: &LanClient, name: &str, ip: &str) -> bool {
+    if name.is_empty() {
+        c.name.is_empty() && c.ip == ip
+    } else {
+        c.name == name
+    }
+}
+
+/// 记一次来连：已有就更新 IP 和最近时间，没有就加上；超过上限丢掉最久没来的
+pub fn record_client(db: &Database, name: &str, ip: &str, now: &str) -> Result<(), AppError> {
+    let mut list = list_clients(db);
+    match list.iter_mut().find(|c| same_client(c, name, ip)) {
+        Some(c) => {
+            c.ip = ip.to_string();
+            c.last_seen = now.to_string();
+        }
+        None => list.push(LanClient {
+            name: name.to_string(),
+            ip: ip.to_string(),
+            first_seen: now.to_string(),
+            last_seen: now.to_string(),
+        }),
+    }
+    list.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+    list.truncate(MAX_CLIENTS);
+    save_clients(db, &list)
+}
+
+/// 从列表里移除（只是不显示；要让它连不上得重新生成配对码）
+pub fn forget_client(db: &Database, name: &str, ip: &str) -> Result<(), AppError> {
+    let mut list = list_clients(db);
+    list.retain(|c| !same_client(c, name, ip));
+    save_clients(db, &list)
 }
 
 fn get(db: &Database, key: &str) -> String {
@@ -198,6 +262,7 @@ impl LanSyncState {
         db: &Database,
         data_dir: &Path,
         on_client_wrote: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+        on_client_seen: Option<lan_server::ClientSeenFn>,
     ) -> Result<(), AppError> {
         self.stop().await;
         let vault = vault_root(data_dir);
@@ -213,6 +278,7 @@ impl LanSyncState {
             identity,
             lease: self.lease.clone(),
             on_client_wrote,
+            on_client_seen,
         };
         let running = lan_server::start(params).await?;
         let bound_port = running.addr.port();
@@ -260,6 +326,7 @@ impl LanSyncState {
             backend_id: host_backend_id(db),
             last_client_sync: Some(get(db, KEY_LAST_CLIENT_SYNC)).filter(|s| !s.is_empty()),
             host_last_error,
+            clients: list_clients(db),
             interfaces,
             selected_iface,
             selected_iface_missing,
@@ -283,6 +350,26 @@ pub fn merge_trigger(app: tauri::AppHandle) -> std::sync::Arc<dyn Fn() + Send + 
             }
             log::info!("[lan-sync] 手机同步完成，合并到本机（同步源 #{id}）");
             crate::services::sync_v1_scheduler::trigger_background_sync(&app, id);
+        }
+    })
+}
+
+/// 有设备来连时记进「已配对设备」列表。同一设备 [`CLIENT_RECORD_THROTTLE`] 内只写一次库
+pub fn client_recorder(app: tauri::AppHandle) -> lan_server::ClientSeenFn {
+    let recent: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> = Default::default();
+    std::sync::Arc::new(move |name: &str, ip: &str| {
+        use tauri::Manager;
+        let key = format!("{name}\u{0}{ip}");
+        if let Ok(mut m) = recent.lock() {
+            if m.get(&key).is_some_and(|t| t.elapsed() < CLIENT_RECORD_THROTTLE) {
+                return;
+            }
+            m.insert(key, std::time::Instant::now());
+        }
+        let Some(state) = app.try_state::<crate::state::AppState>() else { return };
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        if let Err(e) = record_client(&state.db, name, ip, &now) {
+            log::warn!("[lan-sync] 记录来连的设备失败: {e}");
         }
     })
 }
@@ -317,6 +404,8 @@ pub fn pairing_payload(db: &Database) -> Result<String, AppError> {
 /// 换令牌：所有已配对设备立即失效（服务在跑的话调用方要重启服务才生效）
 pub fn reset_token(db: &Database) -> Result<(), AppError> {
     db.set_config(KEY_TOKEN, &crate::services::sync_v1::lan_protocol::random_token())?;
+    // 旧令牌全部失效，之前的设备都得重新扫码，列表跟着清空
+    save_clients(db, &[])?;
     Ok(())
 }
 
@@ -619,6 +708,38 @@ mod tests {
         let s = rt.block_on(state.status(&db));
         assert_eq!(s.last_client_sync.as_deref(), Some("2026-11-15 11:21:31"));
         assert_eq!(s.host_last_error.as_deref(), Some("pull 失败: 磁盘满"));
+    }
+
+    #[test]
+    fn clients_recorded_by_name_and_cleared_on_reset() {
+        let db = db();
+        record_client(&db, "Xiaomi 15", "192.168.1.20", "2026-12-24 10:00:00").unwrap();
+        record_client(&db, "", "192.168.1.30", "2026-12-24 10:05:00").unwrap();
+        // 同一台手机换了 IP：更新原记录，不新增
+        record_client(&db, "Xiaomi 15", "192.168.1.21", "2026-12-24 11:00:00").unwrap();
+        let l = list_clients(&db);
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[0].name.as_str(), l[0].ip.as_str()), ("Xiaomi 15", "192.168.1.21"));
+        assert_eq!(l[0].first_seen, "2026-12-24 10:00:00");
+        assert_eq!(l[0].last_seen, "2026-12-24 11:00:00");
+        // 没名字的旧版客户端按 IP 区分
+        record_client(&db, "", "192.168.1.31", "2026-12-24 11:01:00").unwrap();
+        assert_eq!(list_clients(&db).len(), 3);
+        forget_client(&db, "", "192.168.1.30").unwrap();
+        assert_eq!(list_clients(&db).len(), 2);
+        reset_token(&db).unwrap();
+        assert!(list_clients(&db).is_empty(), "重新生成配对码后旧设备都失效");
+    }
+
+    #[test]
+    fn clients_capped() {
+        let db = db();
+        for i in 0..(MAX_CLIENTS + 5) {
+            record_client(&db, &format!("p{i}"), "10.0.0.1", &format!("2026-12-24 10:{i:02}:00")).unwrap();
+        }
+        let l = list_clients(&db);
+        assert_eq!(l.len(), MAX_CLIENTS);
+        assert_eq!(l[0].name, format!("p{}", MAX_CLIENTS + 4), "保留最近来的");
     }
 
     #[test]

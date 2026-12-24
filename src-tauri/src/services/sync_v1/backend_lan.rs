@@ -24,7 +24,7 @@ use crate::models::SyncManifestV1;
 use crate::services::sync_v1::runtime::block_on;
 
 use super::backend::SyncBackendImpl;
-use super::lan_protocol::{cert_fingerprint, LeaseResponse, API_PREFIX, LEASE_HEADER};
+use super::lan_protocol::{cert_fingerprint, LeaseResponse, API_PREFIX, CLIENT_NAME_HEADER, LEASE_HEADER};
 
 /// 只认指定指纹的证书校验器。签名仍按 rustls 正常校验（保证握手确实由持有该证书私钥的一方完成）
 #[derive(Debug)]
@@ -102,6 +102,8 @@ pub struct LanBackend {
     /// 见 [`DISCOVER_TIMEOUT`]；测试里设成 0 关掉查找（测试机上不碰真实组播）
     discover_timeout: Duration,
     token: String,
+    /// 本机设备名（已 URL 编码），每个请求带上，主机据此列出已配对设备
+    client_name: String,
     client: reqwest::Client,
     lease: Mutex<Option<String>>,
     /// 见 [`BUSY_WAIT`]；测试里改短
@@ -151,6 +153,7 @@ impl LanBackend {
             discovered: Mutex::new(None),
             discover_timeout: DISCOVER_TIMEOUT,
             token: token.to_string(),
+            client_name: urlencoding::encode(&crate::services::lan_sync::device_name()).into_owned(),
             client,
             lease: Mutex::new(None),
             busy_wait: BUSY_WAIT,
@@ -174,6 +177,7 @@ impl LanBackend {
                 .client
                 .get(format!("{c}{API_PREFIX}/ping"))
                 .bearer_auth(&self.token)
+                .header(CLIENT_NAME_HEADER, &self.client_name)
                 .timeout(Duration::from_secs(3))
                 .send()
                 .await;
@@ -254,7 +258,11 @@ impl LanBackend {
         allow_404: bool,
     ) -> Result<Option<reqwest::Response>, AppError> {
         let url = format!("{}{}{}", self.base().await?, API_PREFIX, path);
-        let mut req = self.client.request(method, url).bearer_auth(&self.token);
+        let mut req = self
+            .client
+            .request(method, url)
+            .bearer_auth(&self.token)
+            .header(CLIENT_NAME_HEADER, &self.client_name);
         if let Some((k, v)) = query {
             req = req.query(&[(k, v)]);
         }

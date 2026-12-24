@@ -15,7 +15,7 @@ import {
 import { ReloadOutlined } from "@ant-design/icons";
 import QRCode from "qrcode";
 import { lanSyncApi } from "@/lib/api";
-import type { LanInterface, LanSyncStatus } from "@/types";
+import type { LanClient, LanInterface, LanSyncStatus } from "@/types";
 import { relativeTime } from "@/lib/utils";
 
 const { Text, Paragraph } = Typography;
@@ -53,6 +53,8 @@ export function LanSyncSection() {
   const [port, setPort] = useState<number>(47321);
   const [busy, setBusy] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
+  // 重新生成配对码后地址 / 端口都没变，靠它触发二维码重画
+  const [qrNonce, setQrNonce] = useState(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -68,7 +70,26 @@ export function LanSyncSection() {
     void refresh();
   }, [refresh]);
 
-  // 服务在跑才生成二维码；配对码重置后 status 对象变化会重新生成
+  // 服务开着时定时刷新「已配对设备」和同步状态：手机扫码后一连上这里就能看到，不用切页面。
+  // 只更新这几项，端口输入框里没保存的改动不被冲掉
+  const running0 = !!status?.running;
+  useEffect(() => {
+    if (!running0) return;
+    const t = window.setInterval(() => {
+      lanSyncApi
+        .status()
+        .then((s) =>
+          setStatus((prev) =>
+            prev ? { ...prev, clients: s.clients, lastClientSync: s.lastClientSync, hostLastError: s.hostLastError } : s,
+          ),
+        )
+        .catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(t);
+  }, [running0]);
+
+  // 服务在跑才生成二维码；地址 / 端口变了或重新生成配对码后重画（定时刷新设备列表不重画）
+  const qrKey = status?.running ? `${status.hosts.join(",")}|${status.port}|${qrNonce}` : "";
   useEffect(() => {
     if (!status?.running) {
       setQr(null);
@@ -87,7 +108,8 @@ export function LanSyncSection() {
     return () => {
       cancelled = true;
     };
-  }, [status, message]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qrKey, message]);
 
   async function handleToggle(on: boolean) {
     setBusy(true);
@@ -119,9 +141,21 @@ export function LanSyncSection() {
     setBusy(true);
     try {
       setStatus(await lanSyncApi.resetPairing());
+      setQrNonce((n) => n + 1);
       message.success("已重新生成配对码，之前配对的设备需要重新扫码");
     } catch (e) {
       message.error(`重新生成失败：${e}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleForget(c: LanClient) {
+    setBusy(true);
+    try {
+      setStatus(await lanSyncApi.forgetClient(c.name, c.ip));
+    } catch (e) {
+      message.error(`移除失败：${e}`);
     } finally {
       setBusy(false);
     }
@@ -279,6 +313,7 @@ export function LanSyncSection() {
             <Text type="secondary">最近一次收到手机的改动：</Text>
             {status.lastClientSync ? relativeTime(status.lastClientSync) : <Text type="secondary">还没有</Text>}
           </div>
+          <ClientList clients={status.clients} busy={busy} onForget={(c) => void handleForget(c)} />
           {status.hostLastError && (
             <Alert
               type="error"
@@ -319,6 +354,51 @@ export function LanSyncSection() {
             }
           />
         </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 已配对设备：扫码后来同步过（或测试过连接）的设备，最近连接的在前。
+ * 令牌是所有设备共用的，这里只是「谁来过」的记录：移除只是不再显示，要让设备连不上得重新生成配对码
+ */
+function ClientList({
+  clients,
+  busy,
+  onForget,
+}: {
+  clients: LanClient[];
+  busy: boolean;
+  onForget: (c: LanClient) => void;
+}) {
+  return (
+    <div className="mt-3" style={{ fontSize: 13 }}>
+      <Text type="secondary">已配对设备：</Text>
+      {clients.length === 0 ? (
+        <Text type="secondary">还没有设备连过来。手机扫码保存后点一次「测试」或「一键同步」就会出现在这里</Text>
+      ) : (
+        <div className="mt-1 flex flex-col gap-1">
+          {clients.map((c) => (
+            <div key={`${c.name}|${c.ip}`} className="flex items-center gap-2">
+              <span style={{ fontWeight: 500 }}>{c.name || "未知设备（旧版本）"}</span>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {c.ip} · 最近连接 {relativeTime(c.lastSeen)}
+              </Text>
+              <Popconfirm
+                title="从列表里移除？"
+                description="只是不再显示，这台设备仍能同步；要让它连不上，请点「重新生成配对码」。"
+                okText="移除"
+                cancelText="取消"
+                onConfirm={() => onForget(c)}
+              >
+                <Button type="link" size="small" disabled={busy} style={{ padding: 0, height: "auto" }}>
+                  移除
+                </Button>
+              </Popconfirm>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

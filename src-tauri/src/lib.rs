@@ -1249,8 +1249,7 @@ pub fn run() {
                     if !enabled {
                         return;
                     }
-                    let merge = crate::services::lan_sync::merge_trigger(app_handle_lan.clone());
-                    if let Err(e) = state.lan_sync.start(&state.db, &state.data_dir, Some(merge)).await {
+                    if let Err(e) = commands::lan_sync::start(&app_handle_lan, &state).await {
                         log::warn!("[lan-sync] 自动启动失败: {e}");
                     }
                 });
@@ -1379,6 +1378,7 @@ pub fn run() {
             commands::lan_sync::lan_sync_disable,
             commands::lan_sync::lan_sync_pairing_payload,
             commands::lan_sync::lan_sync_reset_pairing,
+            commands::lan_sync::lan_sync_forget_client,
             commands::lan_sync::lan_sync_set_interface,
             // 系统模块
             commands::system::greet,

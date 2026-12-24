@@ -25,12 +25,22 @@ pub async fn lan_sync_enable(
     }
     state.db.set_config(lan_sync::KEY_PORT, &port.to_string()).map_err(|e| e.to_string())?;
     state.db.set_config(lan_sync::KEY_ENABLED, "1").map_err(|e| e.to_string())?;
+    start(&app, &state).await?;
+    Ok(state.lan_sync.status(&state.db).await)
+}
+
+/// 按库里的配置起服务，挂上「合并手机改动」和「记录来连设备」两个回调
+pub async fn start(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
     state
         .lan_sync
-        .start(&state.db, &state.data_dir, Some(lan_sync::merge_trigger(app)))
+        .start(
+            &state.db,
+            &state.data_dir,
+            Some(lan_sync::merge_trigger(app.clone())),
+            Some(lan_sync::client_recorder(app.clone())),
+        )
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(state.lan_sync.status(&state.db).await)
+        .map_err(|e| e.to_string())
 }
 
 /// 关闭：停服务、记开关。「本机中转」同步源保留（用户可在同步列表里自己删）
@@ -66,11 +76,18 @@ pub async fn lan_sync_reset_pairing(
 ) -> Result<LanSyncStatus, String> {
     lan_sync::reset_token(&state.db).map_err(|e| e.to_string())?;
     if state.lan_sync.status(&state.db).await.running {
-        state
-            .lan_sync
-            .start(&state.db, &state.data_dir, Some(lan_sync::merge_trigger(app)))
-            .await
-            .map_err(|e| e.to_string())?;
+        start(&app, &state).await?;
     }
+    Ok(state.lan_sync.status(&state.db).await)
+}
+
+/// 从「已配对设备」里移除一台（只是不显示；要让它连不上得重新生成配对码）
+#[tauri::command]
+pub async fn lan_sync_forget_client(
+    state: State<'_, AppState>,
+    name: String,
+    ip: String,
+) -> Result<LanSyncStatus, String> {
+    lan_sync::forget_client(&state.db, &name, &ip).map_err(|e| e.to_string())?;
     Ok(state.lan_sync.status(&state.db).await)
 }
