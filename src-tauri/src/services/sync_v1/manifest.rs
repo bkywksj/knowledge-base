@@ -912,7 +912,8 @@ pub fn drop_dangling_entries(manifest: &mut SyncManifestV1, missing: &[(String, 
 /// - 仅远端有 → pull（如果远端 tombstone：本地无 → 直接忽略；本地有但应该不会到这分支）
 /// - 双方都有：
 ///     - 远端 tombstone + 本地非 tombstone → to_delete_local（按远端来软删本地）
-///     - 本地 tombstone + 远端非 tombstone → to_push（让远端跟着删；T-S012）
+///     - 本地 tombstone + 远端非 tombstone → to_push（让远端跟着删；T-S012）；
+///       但远端在本地删除之后又恢复 / 编辑过 → to_pull（与上一条对称，编辑胜过删除）
 ///     - 双方都 tombstone → 跳过（已一致）
 ///     - 双方都非 tombstone + hash 相同 → 跳过
 ///     - 双方都非 tombstone + hash 不同 → 按 updated_at 较新者赢（push / pull / conflict）
@@ -1029,8 +1030,16 @@ pub fn diff_manifests(local: &SyncManifestV1, remote: &SyncManifestV1) -> Manife
                     continue;
                 }
                 (true, false) => {
-                    // 本地已删 → 推送 tombstone 让远端跟着删
-                    diff.to_push.push((*le).clone());
+                    // 本地已删、远端还活着。tombstone 的 updated_at 是删除时刻。
+                    // 远端比它新 → 别的设备在本地删除之后又恢复或编辑过（典型：对端从回收站
+                    // 恢复）→ 拉回来，和上面 (false, true) 的「编辑胜过删除」对称。
+                    // 以前这里一律推 tombstone：对端恢复出来的笔记会被这台设备再删一遍。
+                    // 否则（本地删得更晚或同时）→ 推送 tombstone 让远端跟着删。
+                    if re.updated_at > le.updated_at {
+                        diff.to_pull.push((*re).clone());
+                    } else {
+                        diff.to_push.push((*le).clone());
+                    }
                     continue;
                 }
                 (true, true) => {
@@ -1534,6 +1543,54 @@ mod tests {
         assert!(d.to_push[0].tombstone);
         assert_eq!(d.to_delete_local.len(), 0);
         assert_eq!(d.to_pull.len(), 0);
+    }
+
+    /// 本地删了、远端在那之后又恢复（或编辑）过 → 拉回来，不再把删除推回去
+    /// （用户反馈：手机删了 → 电脑回收站里恢复 → 手机一同步又把它删了）
+    #[test]
+    fn diff_remote_restored_after_local_delete_pulls() {
+        let local = manifest(vec![entry("1", "a", "", "2026-02-01 10:00:00", true)]);
+        let remote = manifest(vec![entry("1", "a", "h1", "2026-02-02 09:00:00", false)]);
+        let d = diff_manifests(&local, &remote);
+        assert_eq!(d.to_pull.len(), 1, "对端删除后恢复过 → 拉回来");
+        assert!(!d.to_pull[0].tombstone);
+        assert!(d.to_push.is_empty(), "不能再把删除推回去");
+        // 合并后的远端清单也要保留活条目
+        let merged = merge_manifests(&local, &remote);
+        assert!(!merged.entries[0].tombstone);
+    }
+
+    /// 端到端：本机跟随对端删除进了回收站，再从回收站恢复 → 下一次同步要推送复活，
+    /// 不能又按远端 tombstone 把它删掉。恢复前笔记的修改时间比删除记录早，是这个 bug 的成因。
+    #[test]
+    fn restored_note_is_pushed_back_instead_of_deleted_again() {
+        use crate::models::NoteInput;
+        let db = Database::init(":memory:").unwrap();
+        let n = db
+            .create_note(&NoteInput { title: "要恢复的".into(), content: "x".into(), folder_id: None })
+            .unwrap();
+        let uuid: String = {
+            let conn = db.conn_lock().unwrap();
+            conn.execute(
+                "UPDATE notes SET updated_at = '2026-01-01 08:00:00' WHERE id = ?1",
+                [n.id],
+            )
+            .unwrap();
+            conn.query_row("SELECT stable_uuid FROM notes WHERE id = ?1", [n.id], |r| r.get(0))
+                .unwrap()
+        };
+        db.soft_delete_note(n.id).unwrap();
+        assert!(db.restore_note(n.id).unwrap());
+
+        let local = compute_local_manifest(&db, "t", "h").unwrap();
+        // 对端的删除发生在笔记最后编辑之后、恢复之前
+        let remote = manifest(vec![entry(&uuid, "要恢复的", "", "2026-01-05 08:00:00", true)]);
+        let d = diff_manifests(&local, &remote);
+        assert!(d.to_delete_local.is_empty(), "恢复过的笔记不能再被删");
+        assert!(
+            d.to_push.iter().any(|x| x.stable_id == uuid && !x.tombstone),
+            "应推送恢复后的版本让别的设备也拿回来"
+        );
     }
 
     /// T-S012：双方都 tombstone → 无操作

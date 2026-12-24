@@ -385,6 +385,9 @@ impl Database {
     /// 为什么：pull 是"被动接收远端版本"，不该把本地 `updated_at` 改成现在 —— 否则下一轮本地这条笔记的
     /// `updated_at` 莫名其妙比远端新（last-write-wins 会误判它要 push），也让"本地最近改动"时间失真。
     /// 设成远端 entry 的 `updated_at` → 本地与远端一致；内容也一致时 `content_hash` 相同 → diff 跳过。
+    ///
+    /// 本地这篇若在回收站里会一并恢复：只有远端在本地删除之后又恢复 / 编辑过，
+    /// 已删的本地条目才会被判成「要拉」，只更新内容不恢复的话，笔记会一直躺在回收站里。
     pub fn update_note_synced(
         &self,
         id: i64,
@@ -401,7 +404,8 @@ impl Database {
             "UPDATE notes SET title = ?1, content = ?2, folder_id = ?3,
                     title_normalized = ?4,
                     content_hash = ?5,
-                    updated_at = ?6
+                    updated_at = ?6,
+                    is_deleted = 0, deleted_at = NULL
              WHERE id = ?7",
             params![
                 input.title,
@@ -1341,13 +1345,18 @@ impl Database {
     }
 
     /// 恢复笔记（从回收站恢复）
+    ///
+    /// `updated_at` 一并改成现在：同步靠它判断「删除之后有没有再动过」（见 `diff_manifests`）。
+    /// 不改的话恢复出来的笔记还是删除前的旧时间，比别的设备推来的删除记录早，
+    /// 下一次同步又被当成「跟随删除」丢回回收站（用户反馈：电脑上恢复后一同步又没了）。
     pub fn restore_note(&self, id: i64) -> Result<bool, AppError> {
         let conn = self
             .conn
             .lock()
             .map_err(|e| AppError::Custom(e.to_string()))?;
         let affected = conn.execute(
-            "UPDATE notes SET is_deleted = 0, deleted_at = NULL
+            "UPDATE notes SET is_deleted = 0, deleted_at = NULL,
+                    updated_at = datetime('now', 'localtime')
              WHERE id = ?1 AND is_deleted = 1",
             params![id],
         )?;
@@ -2618,6 +2627,56 @@ mod stable_uuid_tests {
             )
             .unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
+    }
+
+    /// 拉取对端恢复过的版本时，本地回收站里的那份要跟着恢复；
+    /// 从回收站恢复会把修改时间改成现在（同步靠它认出「删除之后又动过」）
+    #[test]
+    fn restore_bumps_updated_at_and_pull_revives_trashed_note() {
+        let db = fresh_db();
+        let n = db
+            .create_note(&NoteInput {
+                title: "t".into(),
+                content: "c".into(),
+                folder_id: None,
+            })
+            .unwrap();
+        db.conn_lock()
+            .unwrap()
+            .execute(
+                "UPDATE notes SET updated_at = '2026-01-01 08:00:00' WHERE id = ?1",
+                [n.id],
+            )
+            .unwrap();
+
+        db.soft_delete_note(n.id).unwrap();
+        assert!(db.restore_note(n.id).unwrap());
+        let restored = db.get_note(n.id).unwrap().unwrap();
+        assert!(
+            restored.updated_at.as_str() > "2026-01-01 08:00:00",
+            "恢复后修改时间应是现在，实际 {}",
+            restored.updated_at
+        );
+
+        db.soft_delete_note(n.id).unwrap();
+        db.update_note_synced(
+            n.id,
+            &NoteInput {
+                title: "t".into(),
+                content: "对端恢复的版本".into(),
+                folder_id: None,
+            },
+            "2026-02-01 08:00:00",
+        )
+        .unwrap();
+        let pulled = db.get_note(n.id).unwrap().expect("拉取后应回到正常列表");
+        assert_eq!(pulled.content, "对端恢复的版本");
+        let deleted: i64 = db
+            .conn_lock()
+            .unwrap()
+            .query_row("SELECT is_deleted FROM notes WHERE id = ?1", [n.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(deleted, 0);
     }
 }
 
