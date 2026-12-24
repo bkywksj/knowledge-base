@@ -415,6 +415,43 @@ function DesktopAiChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 同步拉下来别的设备的对话（v75 起 AI 对话也同步）后刷新侧边栏；正在看的会话没在生成时连消息一起重拉 ——
+  // 拉取会整份重写这个会话的消息，旧列表里的消息 id 已经失效，留着的话「重新生成 / 从这里分叉」会删错。
+  // 事件也会因 MCP 写笔记频繁触发，合并成静默 800ms 后的一次
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: UnlistenFn | undefined;
+    let timer: number | undefined;
+    const flush = async () => {
+      timer = undefined;
+      const list = await aiChatApi.listConversations().catch(() => null);
+      if (!list || !mountedRef.current) return;
+      setConversations(list);
+      const cid = activeConvIdRef.current;
+      if (cid == null) return;
+      if (!list.some((c) => c.id === cid)) {
+        setActiveConvId(null);
+        return;
+      }
+      if (streamingConvIdRef.current === cid) return;
+      const msgs = await aiChatApi.listMessages(cid).catch(() => null);
+      if (msgs && mountedRef.current && activeConvIdRef.current === cid) setMessages(msgs);
+    };
+    listen("db:external-changed", () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => void flush(), 800);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // 同步 activeConvId / streamingConvId 到 ref，给 mount-once 的 ai:* handler 用
   useEffect(() => {
     activeConvIdRef.current = activeConvId;

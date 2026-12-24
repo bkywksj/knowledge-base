@@ -521,6 +521,7 @@ impl Database {
         let table = match kind {
             TOMBSTONE_KIND_PROMPT => "prompt_templates",
             TOMBSTONE_KIND_NOTE_TEMPLATE => "note_templates",
+            super::sync_ai::TOMBSTONE_KIND_AI_CONVERSATION => "ai_conversations",
             _ => return Err(AppError::Custom(format!("未知的删除记录类型: {}", kind))),
         };
         let mut conn = self.conn_lock()?;

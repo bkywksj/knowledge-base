@@ -458,6 +458,11 @@ pub fn compute_local_manifest(
         log::warn!("[manifest] 读取 folders 失败 ({}), 留空", e);
         Vec::new()
     });
+    // v75：AI 对话
+    let ai_conversations = super::ai_sync::build_entries(db).unwrap_or_else(|e| {
+        log::warn!("[manifest] 读取 ai_conversations 失败 ({}), 留空", e);
+        Vec::new()
+    });
 
     Ok(SyncManifestV1 {
         manifest_version: SyncManifestV1::VERSION,
@@ -476,6 +481,7 @@ pub fn compute_local_manifest(
         prompts,
         note_templates,
         folders,
+        ai_conversations,
     })
 }
 
@@ -675,6 +681,8 @@ pub struct ManifestDiff {
     pub folders_to_pull: Vec<crate::models::FolderManifestEntry>,
     pub prompts_to_pull: Vec<crate::models::PromptManifestEntry>,
     pub note_templates_to_pull: Vec<crate::models::NoteTemplateManifestEntry>,
+    /// v75：要拉的 AI 对话（含远端删除）
+    pub ai_conversations_to_pull: Vec<crate::models::AiConversationManifestEntry>,
 }
 
 #[derive(Debug)]
@@ -821,6 +829,7 @@ pub fn merge_manifests(local: &SyncManifestV1, remote: &SyncManifestV1) -> SyncM
         prompts: super::content_sync::merge_prompts(&local.prompts, &remote.prompts),
         note_templates: super::content_sync::merge_note_templates(&local.note_templates, &remote.note_templates),
         folders: super::folder_sync::merge_folders(&local.folders, &remote.folders),
+        ai_conversations: super::ai_sync::merge(&local.ai_conversations, &remote.ai_conversations),
     }
 }
 
@@ -1102,6 +1111,8 @@ pub fn diff_manifests(local: &SyncManifestV1, remote: &SyncManifestV1) -> Manife
     diff.folders_to_pull = super::folder_sync::diff_folders(&local.folders, &remote.folders);
     diff.prompts_to_pull = cs::diff_prompts(&local.prompts, &remote.prompts);
     diff.note_templates_to_pull = cs::diff_note_templates(&local.note_templates, &remote.note_templates);
+    diff.ai_conversations_to_pull =
+        super::ai_sync::diff(&local.ai_conversations, &remote.ai_conversations);
 
     diff
 }
@@ -1308,6 +1319,7 @@ mod tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         }
     }
 
@@ -1992,6 +2004,7 @@ mod tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         };
         let json = serde_json::to_string(&m).unwrap();
         assert!(!json.contains("hashAlgo"), "None 时不应输出该字段; got = {}", json);
@@ -2863,6 +2876,7 @@ mod folder_move_tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         }
     }
 

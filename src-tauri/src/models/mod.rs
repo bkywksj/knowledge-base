@@ -2340,6 +2340,10 @@ pub struct SyncManifestV1 {
     /// 空文件夹、改名、删除、排序都传不过去。空 Vec 不序列化；旧客户端读到也忽略
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<FolderManifestEntry>,
+    /// v75：AI 对话。manifest 里只放摘要，消息正文在 `ai/<stable_id>.json`（见 sync_v1::ai_sync）。
+    /// 空 Vec 不序列化；旧客户端读到也忽略
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_conversations: Vec<AiConversationManifestEntry>,
 }
 
 /// 复习记录在 manifest 里保留的天数。manifest 每次同步都整份读写，
@@ -2574,6 +2578,25 @@ pub struct NoteTemplateManifestEntry {
     pub name: String,
     pub description: String,
     pub content: String,
+    #[serde(default)]
+    pub tombstone: bool,
+}
+
+/// v75：AI 对话摘要。正文（消息列表）单独存在远端 `ai/<stable_id>.json`：
+/// 对话动辄几百 KB，内联进 manifest 会让每次同步都整份读写。
+///
+/// `updated_at` 取 `ai_conversations.sync_mtime`（内容最后变化的时间），新者赢。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConversationManifestEntry {
+    pub stable_id: String,
+    pub content_hash: String,
+    pub updated_at: String,
+    /// 仅供排查 / 日志，落库以正文文件里的为准
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub message_count: i64,
     #[serde(default)]
     pub tombstone: bool,
 }

@@ -893,6 +893,8 @@ pub fn pull<R: Runtime, E: Emitter<R>>(
     cs::apply_pulled_card_logs(db, &diff.card_logs_to_pull, &mut result);
     cs::apply_pulled_prompts(db, &diff.prompts_to_pull, &mut result);
     cs::apply_pulled_note_templates(db, &diff.note_templates_to_pull, &mut result);
+    // v75：AI 对话放在笔记 / 文件夹 / 提示词之后：挂载的笔记、限定的文件夹、角色预设要能按 uuid 找到
+    super::ai_sync::apply_pulled(db, backend, &diff.ai_conversations_to_pull, &mut result);
 
     if !dangling.is_empty() {
         drop_dangling_from_remote(backend, &dangling, &mut result);
@@ -1475,6 +1477,7 @@ mod tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         };
         b.write_manifest(&manifest).unwrap();
 

@@ -247,6 +247,7 @@ mod tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         };
         backend.write_manifest(&manifest).unwrap();
 
@@ -322,6 +323,7 @@ mod tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         };
         backend.write_manifest(&manifest_empty).unwrap();
         let db = Database::init(":memory:").unwrap();

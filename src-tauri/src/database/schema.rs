@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use crate::error::AppError;
 
 /// 当前 Schema 版本
-pub const SCHEMA_VERSION: i32 = 74;
+pub const SCHEMA_VERSION: i32 = 75;
 
 /// `ai_models.max_context` 的历史默认值。v51 把旧默认 32000 统一抬到它，此后新建也默认填它 ——
 /// 所以存量里的 128000 分不清是用户填的还是默认值，v62 一律当作「未设置」。
@@ -114,6 +114,7 @@ pub fn migrate(conn: &Connection) -> Result<(), AppError> {
             71 => migrate_v71_to_v72(conn)?,
             72 => migrate_v72_to_v73(conn)?,
             73 => migrate_v73_to_v74(conn)?,
+            74 => migrate_v74_to_v75(conn)?,
             _ => {
                 return Err(AppError::Custom(format!("未知的数据库版本: {}", version)));
             }
@@ -2707,6 +2708,100 @@ fn migrate_v73_to_v74(conn: &Connection) -> Result<(), AppError> {
     )?;
 
     set_version(conn, 74)?;
+    Ok(())
+}
+
+/// v74 -> v75：AI 对话加入多端同步（2026-12-24 用户反馈：换设备后 AI 对话记录看不到）。
+///
+/// - `ai_conversations.stable_uuid`：跨端识别同一个对话，回填存量，INSERT 触发器给新行自动填
+///   （分叉 / 克隆出来的新对话也走 INSERT，自然拿到新 uuid）
+/// - `ai_conversations.sync_mtime`：对话**内容**最后一次变化的时间，同步按它判断谁新。
+///   不复用 updated_at：那一列兼做会话列表排序，挂笔记、切模型都会动它，置顶却刻意不动；
+///   而同步关心的是「标题 / 置顶 / 消息 / 挂的笔记」有没有变。靠触发器维护，
+///   主应用、kb-core（MCP）、以后新加的写入路径都盖得到，不用每个 DAO 记得改
+/// - 对话是物理删除，DELETE 触发器把删除记进 `sync_tombstones`（kind = ai_conversation）
+/// - 模型（model_id）不参与同步：每台设备配的模型不同，拉下来的对话用本机同款或默认模型
+fn migrate_v74_to_v75(conn: &Connection) -> Result<(), AppError> {
+    log::info!("数据库迁移: v74 -> v75 (AI 对话加入多端同步)");
+
+    let cols = list_columns(conn, "ai_conversations")?;
+    if !cols.iter().any(|c| c == "stable_uuid") {
+        conn.execute_batch("ALTER TABLE ai_conversations ADD COLUMN stable_uuid TEXT;")?;
+    }
+    if !cols.iter().any(|c| c == "sync_mtime") {
+        conn.execute_batch("ALTER TABLE ai_conversations ADD COLUMN sync_mtime TEXT;")?;
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    let ids: Vec<i64> = {
+        let mut stmt = tx.prepare("SELECT id FROM ai_conversations WHERE stable_uuid IS NULL")?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    for id in &ids {
+        tx.execute(
+            "UPDATE ai_conversations SET stable_uuid = ?1 WHERE id = ?2",
+            rusqlite::params![uuid::Uuid::new_v4().to_string(), id],
+        )?;
+    }
+    // 存量的同步时间取「最后一条消息」和 updated_at 里较晚的那个
+    tx.execute(
+        "UPDATE ai_conversations SET sync_mtime = MAX(updated_at,
+             COALESCE((SELECT MAX(created_at) FROM ai_messages m WHERE m.conversation_id = ai_conversations.id), ''))
+         WHERE sync_mtime IS NULL",
+        [],
+    )?;
+    tx.commit()?;
+    log::info!("[v75] 回填 {} 个 AI 对话的 stable_uuid", ids.len());
+
+    conn.execute_batch(&format!(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_conversations_stable_uuid
+            ON ai_conversations(stable_uuid) WHERE stable_uuid IS NOT NULL;
+
+         CREATE TRIGGER IF NOT EXISTS ai_conversations_fill_sync_cols
+         AFTER INSERT ON ai_conversations WHEN NEW.stable_uuid IS NULL OR NEW.sync_mtime IS NULL
+         BEGIN
+             UPDATE ai_conversations SET
+                 stable_uuid = COALESCE(NEW.stable_uuid, {uuid}),
+                 sync_mtime = COALESCE(NEW.sync_mtime, NEW.updated_at, datetime('now', 'localtime'))
+             WHERE id = NEW.id;
+         END;
+
+         CREATE TRIGGER IF NOT EXISTS ai_conversations_touch_sync_on_edit
+         AFTER UPDATE OF title, is_pinned, attached_note_ids, scope_folder_id, preset_id ON ai_conversations
+         WHEN NEW.title IS NOT OLD.title
+           OR NEW.is_pinned IS NOT OLD.is_pinned
+           OR NEW.attached_note_ids IS NOT OLD.attached_note_ids
+           OR NEW.scope_folder_id IS NOT OLD.scope_folder_id
+           OR NEW.preset_id IS NOT OLD.preset_id
+         BEGIN
+             UPDATE ai_conversations SET sync_mtime = datetime('now', 'localtime') WHERE id = NEW.id;
+         END;
+
+         CREATE TRIGGER IF NOT EXISTS ai_messages_touch_sync_on_insert
+         AFTER INSERT ON ai_messages
+         BEGIN
+             UPDATE ai_conversations SET sync_mtime = datetime('now', 'localtime')
+             WHERE id = NEW.conversation_id;
+         END;
+
+         CREATE TRIGGER IF NOT EXISTS ai_messages_touch_sync_on_delete
+         AFTER DELETE ON ai_messages
+         BEGIN
+             UPDATE ai_conversations SET sync_mtime = datetime('now', 'localtime')
+             WHERE id = OLD.conversation_id;
+         END;
+
+         CREATE TRIGGER IF NOT EXISTS ai_conversations_tombstone
+         AFTER DELETE ON ai_conversations WHEN OLD.stable_uuid IS NOT NULL
+         BEGIN
+             INSERT OR REPLACE INTO sync_tombstones (kind, stable_uuid, deleted_at)
+             VALUES ('ai_conversation', OLD.stable_uuid, datetime('now', 'localtime'));
+         END;",
+        uuid = SQL_UUID_V4
+    ))?;
+
+    set_version(conn, 75)?;
     Ok(())
 }
 

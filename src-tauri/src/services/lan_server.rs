@@ -506,6 +506,7 @@ mod tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         }
     }
 

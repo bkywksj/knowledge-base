@@ -232,6 +232,7 @@ mod tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         };
         backend.write_manifest(&m).unwrap();
         let got = backend.read_manifest().unwrap().expect("应能读回 manifest");

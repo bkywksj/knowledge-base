@@ -155,6 +155,7 @@ pub fn push<R: Runtime, E: Emitter<R>>(
         prompts: vec![],
         note_templates: vec![],
         folders: vec![],
+        ai_conversations: vec![],
     });
 
     // v73：升级后第一次同步的文件夹配对（同 pull）。只推不拉时也要配，否则会把另一套 uuid
@@ -547,6 +548,21 @@ pub fn push<R: Runtime, E: Emitter<R>>(
         }
     }
 
+    // v75：AI 对话正文先上传，传失败的不进本轮 manifest（下一轮自动重传）。
+    // 批量上传已中止时本轮不写 manifest，也就不用传
+    if !upload_aborted {
+        let ai_failed = super::ai_sync::push_files(
+            db,
+            backend,
+            &local.ai_conversations,
+            &remote.ai_conversations,
+            &mut result.errors,
+        );
+        if !ai_failed.is_empty() {
+            local.ai_conversations.retain(|e| !ai_failed.contains(&e.stable_id));
+        }
+    }
+
     // 写新的远端 manifest = merge(local, remote_独有) —— 防 lost-update。
     //
     // T-S013（已修）：直接 `write_manifest(&local)` 会**吞掉远端独有项**——比如本机推送时另一台设备
@@ -593,6 +609,7 @@ pub fn push<R: Runtime, E: Emitter<R>>(
         prompts: vec![],
         note_templates: vec![],
         folders: vec![],
+        ai_conversations: vec![],
     };
 
     // Critical 修复：写 manifest 用的本地视图 —— 剔除本轮上传失败的笔记 / 附件。
@@ -837,6 +854,7 @@ mod tests {
             prompts: vec![],
             note_templates: vec![],
             folders: vec![],
+            ai_conversations: vec![],
         }
     }
 
