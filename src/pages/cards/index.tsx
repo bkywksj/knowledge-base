@@ -436,7 +436,7 @@ function QuickCreatePanel({ onCreated }: { onCreated: () => void }) {
 
   async function searchNotes(kw: string) {
     try {
-      const res = await noteApi.list({ keyword: kw || null, page: 1, page_size: 20 });
+      const res = await noteApi.list({ keyword: kw || null, page: 1, page_size: 20, with_content: false });
       setNoteOptions(res.items.map((n) => ({ value: n.id, label: n.title || "未命名" })));
     } catch {
       setNoteOptions([]);

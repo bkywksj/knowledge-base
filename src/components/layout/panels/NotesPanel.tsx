@@ -434,6 +434,9 @@ export function NotesPanel() {
         // 未拖排过的笔记 sort_order 由 v31 迁移按 updated_at DESC 初始化，
         // 肉眼仍是时间序，拖排后立刻可见
         sort_by: "custom",
+        // 树上只显示标题：不带正文。以前展开过的文件夹里每篇笔记的全文都常驻内存，
+        // 大笔记库能占到几百 MB（用户反馈内存越占越多）
+        with_content: false,
       });
       total = r.total;
       // 翻页期间别处新增 / 删除会让页边界错位，按 id 去重兜底
@@ -1010,12 +1013,15 @@ export function NotesPanel() {
         setEditingName("");
         return;
       }
+      // 树上的笔记不带正文（with_content: false），也可能已经过时：改名前重新取一份最新的，
+      // 否则会把空正文 / 旧正文写回去。
       // 加密笔记的 content 是占位符：原样传回去，后端识别出是占位符就只改标题、密文不动
       try {
+        const fresh = await noteApi.get(id);
         await noteApi.update(id, {
           title: name,
-          content: note.content,
-          folder_id: note.folder_id,
+          content: fresh.content,
+          folder_id: fresh.folder_id,
         });
         setEditingKey(null);
         setEditingName("");

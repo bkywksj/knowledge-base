@@ -367,6 +367,7 @@ export function CreateTaskModal({
         page: 1,
         page_size: keyword.trim() ? 10 : 8,
         keyword: keyword.trim() || undefined,
+        with_content: false,
       });
       setNoteOptions(result.items);
     } catch (e) {

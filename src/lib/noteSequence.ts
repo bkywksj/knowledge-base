@@ -58,7 +58,7 @@ async function loadMore(seq: Sequence): Promise<boolean> {
   // 列表页自己的分页大小可能不是 100，已加载条数不一定整除：取「覆盖第 len 条」的那一页
   // （起点 ≤ len < 终点，必然含新条目），和已有的按 id 去重后接上
   const page = Math.floor(seq.items.length / PAGE_SIZE) + 1;
-  const res = await noteApi.list({ ...seq.query, page, page_size: PAGE_SIZE });
+  const res = await noteApi.list({ ...seq.query, page, page_size: PAGE_SIZE, with_content: false });
   const have = new Set(seq.items.map((i) => i.id));
   const fresh = (res.items ?? []).filter((n) => !have.has(n.id)).map((n) => ({ id: n.id, title: n.title }));
   seq.total = res.total ?? seq.total;

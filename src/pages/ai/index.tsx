@@ -1732,7 +1732,7 @@ function AttachNotesModal({
     setSelected(currentIds);
     setLoading(true);
     Promise.all([
-      noteApi.list({ page: 1, page_size: 500 }),
+      noteApi.list({ page: 1, page_size: 500, with_content: false }),
       dailyApi.listAll(),
     ])
       .then(([notesRes, dailies]) => {

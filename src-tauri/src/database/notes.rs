@@ -640,6 +640,9 @@ impl Database {
     ///
     /// `include_descendants=true` 时点父文件夹连同子孙文件夹的笔记一起返回（默认行为，
     /// 符合用户对"文件夹=容器"的直觉）。仅在传了 `folder_id` 时生效；未分类不递归。
+    ///
+    /// `with_content=false` 时 content 列直接返回空串，不从库里读正文（见 `NoteQuery::with_content`）。
+    #[allow(clippy::too_many_arguments)]
     pub fn list_notes(
         &self,
         folder_id: Option<i64>,
@@ -649,6 +652,7 @@ impl Database {
         uncategorized: bool,
         include_descendants: bool,
         sort_by: Option<&str>,
+        with_content: bool,
     ) -> Result<(Vec<Note>, usize), AppError> {
         // 先在锁外算好 folder_id 列表（涉及另一次 query，避免锁内嵌套）
         // include_descendants=true 时把 root 子树所有 ID 一起塞进 IN 子句
@@ -731,9 +735,11 @@ impl Database {
             // "default" 及未知值都走 updated_at DESC
             _ => "is_pinned DESC, updated_at DESC",
         };
+        let content_col = if with_content { "content" } else { "''" };
         let data_sql = format!(
-            "SELECT id, title, content, folder_id, is_daily, daily_date, is_pinned, is_hidden, is_encrypted, word_count, created_at, updated_at, source_file_path, source_file_type, sort_order, note_type, is_scratch
+            "SELECT id, title, {}, folder_id, is_daily, daily_date, is_pinned, is_hidden, is_encrypted, word_count, created_at, updated_at, source_file_path, source_file_type, sort_order, note_type, is_scratch
              FROM notes {} ORDER BY {} LIMIT ?{} OFFSET ?{}",
+            content_col,
             where_clause,
             order_clause,
             param_values.len() + 1,
@@ -2627,6 +2633,29 @@ mod stable_uuid_tests {
             )
             .unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
+    }
+
+    /// 列表 with_content=false 不带正文，其余字段照常；默认（true）仍带正文
+    #[test]
+    fn list_notes_without_content_omits_body_only() {
+        let db = fresh_db();
+        db.create_note(&NoteInput {
+            title: "标题".into(),
+            content: "很长的正文".into(),
+            folder_id: None,
+        })
+        .unwrap();
+        let (brief, total) = db
+            .list_notes(None, None, 1, 20, false, true, None, false)
+            .unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(brief[0].title, "标题");
+        assert_eq!(brief[0].content, "");
+        let (full, _) = db
+            .list_notes(None, None, 1, 20, false, true, None, true)
+            .unwrap();
+        assert_eq!(full[0].content, "很长的正文");
+        assert_eq!(full[0].id, brief[0].id);
     }
 
     /// 拉取对端恢复过的版本时，本地回收站里的那份要跟着恢复；

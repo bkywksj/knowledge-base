@@ -245,6 +245,11 @@ export interface NoteQuery {
   include_descendants?: boolean;
   /** 排序模式：默认按 is_pinned DESC, updated_at DESC */
   sort_by?: "default" | "custom" | "created" | "title";
+  /**
+   * false 时不带正文（content 为空串），默认 true。只要标题的地方（侧栏笔记树、
+   * 上一篇 / 下一篇、选笔记的下拉框）都传 false：否则每篇笔记的全文都常驻在内存里
+   */
+  with_content?: boolean;
 }
 
 // ─── 文件夹 ───────────────────────────────────

@@ -167,6 +167,10 @@ pub struct NoteQuery {
     /// - "created" → is_pinned DESC, created_at DESC
     /// - "title" → is_pinned DESC, title ASC
     pub sort_by: Option<String>,
+    /// false 时不带正文（content 返回空串），默认 true。
+    /// 侧栏笔记树、上一篇 / 下一篇、选笔记的下拉框只要标题：带上正文的话，
+    /// 展开过的文件夹里每篇笔记的全文都常驻在前端内存里（用户反馈内存越占越多）。
+    pub with_content: Option<bool>,
 }
 
 // ─── 文件夹 ───────────────────────────────────
