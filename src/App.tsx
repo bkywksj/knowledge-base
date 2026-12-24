@@ -17,6 +17,7 @@ import { ExitConfirmListener } from "@/components/ui/ExitConfirmListener";
 import { CloseRequestedListener } from "@/components/ui/CloseRequestedListener";
 import { UpdaterProvider } from "@/components/updater/UpdaterProvider";
 import { AppLockGate } from "@/components/applock/AppLockGate";
+import { SettingsSyncListener } from "@/components/settings/SettingsSyncListener";
 import { applyNativeSafeTop, syncSystemBars } from "@/lib/systemBars";
 
 // 紧急提醒窗口 / 迁移 splash 等子窗口共用同一个 React bundle，
@@ -203,6 +204,8 @@ function App() {
             {IS_MAIN_WINDOW ? (
               <AppLockGate>
                 <AppRouter />
+                {/* 放在锁里面：锁屏时不弹「其它设备的设置有变化」，解锁后下次同步再问 */}
+                <SettingsSyncListener />
               </AppLockGate>
             ) : (
               <AppRouter />

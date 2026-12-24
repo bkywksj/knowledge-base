@@ -18,6 +18,7 @@ import {
 import { ShareConfigModal } from "@/components/config-share/ShareConfigModal";
 import { ImportConfigModal } from "@/components/config-share/ImportConfigModal";
 import { ConflictResolveModal } from "@/components/settings/ConflictResolveModal";
+import { SettingsSyncOptions } from "@/components/settings/SettingsSyncOptions";
 import { exportSyncBackend, type Envelope } from "@/lib/configShare";
 import { Modal, Form, Input, Segmented, message } from "antd";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -552,6 +553,11 @@ export function MobileSync() {
                 onShare={() => setShareEnv(exportSyncBackend(b))}
               />
             ))}
+          </div>
+        )}
+        {backends.length > 0 && (
+          <div className="mt-3 rounded-[var(--m-r-l)] px-3 py-3" style={{ background: "var(--m-surface)" }}>
+            <SettingsSyncOptions compact />
           </div>
         )}
       </main>

@@ -1540,6 +1540,10 @@ export const syncV1Api = {
     invoke<string | null>("sync_v1_remote_data_hint", { id }),
   readRemoteManifest: (id: number) =>
     invoke<SyncManifestV1 | null>("sync_v1_read_remote_manifest", { id }),
+  /** 远端设置同步文件（settings/profile.json）原文；没有返回 null。格式见 src/lib/settingsSync.ts */
+  readSettings: (id: number) => invoke<string | null>("sync_v1_read_settings", { id }),
+  writeSettings: (id: number, content: string) =>
+    invoke<void>("sync_v1_write_settings", { id, content }),
   push: (id: number) => invoke<SyncPushResult>("sync_v1_push", { id }),
   /** allowMassDelete=true：用户已确认跟着远端批量删除（见 SyncPullResult.deletionsHeld） */
   pull: (id: number, allowMassDelete = false) =>

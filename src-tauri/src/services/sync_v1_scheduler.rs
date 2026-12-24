@@ -400,6 +400,10 @@ fn push_inner(app: &AppHandle, backend_id: i64) -> Result<SyncPushResult, String
         app,
     );
     remember_discovered_hosts(&state.db, &cfg, backend_impl.as_ref());
+    // 手动同步和后台调度都走这里，推送总在拉取之后：前端据此顺带同步设置（见 src/lib/settingsSync.ts）
+    if r.is_ok() {
+        let _ = app.emit("sync_v1:pushed", serde_json::json!({ "backendId": backend_id }));
+    }
     r.map_err(|e| e.to_string())
 }
 

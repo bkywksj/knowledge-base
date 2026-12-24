@@ -554,7 +554,7 @@ export function MobileMe() {
       <MSheet
         open={typographyOpen}
         title="正文排版"
-        caption="行距管段内行与行，段间距管段与段（含列表、待办）；只影响这台手机的显示"
+        caption="行距管段内行与行，段间距管段与段（含列表、待办）；同步页勾了「正文排版」时会同步给其它设备（对方确认后才生效）"
         onClose={() => setTypographyOpen(false)}
         cancelText="完成"
       >

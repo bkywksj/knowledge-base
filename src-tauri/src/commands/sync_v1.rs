@@ -116,6 +116,49 @@ pub async fn sync_v1_read_remote_manifest(
     .map_err(|e| format!("读取远端 manifest 任务异常终止: {}", e))?
 }
 
+/// 远端「设置同步」文件：正文排版 / 界面偏好 / 应用行为 / 模型服务（不含 Key）。
+///
+/// 后端只原样存取：哪些设置可以同步、怎么比对、要不要先让用户确认，全在前端
+/// （`src/lib/settingsSync.ts`）—— 这些设置大半就存在前端的 settings store 里。
+/// 和笔记 manifest 是不同的文件，不走同步互斥锁也不会互相踩。
+const SETTINGS_SYNC_PATH: &str = "settings/profile.json";
+
+/// 设置文件上限：正常只有几 KB，超过多半是前端出 bug 把别的东西塞了进来
+const SETTINGS_SYNC_MAX_BYTES: usize = 1024 * 1024;
+
+/// 读远端设置文件，没有返回 None（网络 IO → async）
+#[tauri::command]
+pub async fn sync_v1_read_settings(app: tauri::AppHandle, id: i64) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        build_backend(&app, id)?
+            .get_note(SETTINGS_SYNC_PATH)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("读取远端设置任务异常终止: {}", e))?
+}
+
+/// 整份写远端设置文件（网络 IO → async）
+#[tauri::command]
+pub async fn sync_v1_write_settings(
+    app: tauri::AppHandle,
+    id: i64,
+    content: String,
+) -> Result<(), String> {
+    if content.len() > SETTINGS_SYNC_MAX_BYTES {
+        return Err(format!("设置文件过大（{} 字节）", content.len()));
+    }
+    serde_json::from_str::<serde_json::Value>(&content)
+        .map_err(|e| format!("设置文件不是合法 JSON: {}", e))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        build_backend(&app, id)?
+            .put_note(SETTINGS_SYNC_PATH, &content)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("写远端设置任务异常终止: {}", e))?
+}
+
 /// 推送
 ///
 /// **必须是 `async` + `spawn_blocking`**：Tauri 把**非 async** 的 Command 放在**主线程**上执行，

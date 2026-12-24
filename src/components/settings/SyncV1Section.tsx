@@ -46,6 +46,7 @@ import { configApi, syncApi, syncV1Api } from "@/lib/api";
 import { ShareConfigModal } from "@/components/config-share/ShareConfigModal";
 import { ImportConfigModal } from "@/components/config-share/ImportConfigModal";
 import { ConflictResolveModal } from "@/components/settings/ConflictResolveModal";
+import { SettingsSyncOptions } from "@/components/settings/SettingsSyncOptions";
 import { confirmHeldDeletions, heldDeletionsText } from "@/lib/syncGuards";
 import { exportSyncBackend, type Envelope } from "@/lib/configShare";
 import type {
@@ -780,6 +781,13 @@ export function SyncV1Section() {
           )}
         </div>
       )}
+
+      <div
+        className="mt-4 rounded-lg px-3 py-3"
+        style={{ border: `1px solid ${token.colorBorderSecondary}` }}
+      >
+        <SettingsSyncOptions />
+      </div>
 
       <Modal
         title={form.id == null ? "新增同步源" : `编辑同步源：${form.name}`}
