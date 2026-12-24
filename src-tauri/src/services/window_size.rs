@@ -28,7 +28,11 @@ pub const DEFAULT_HEIGHT: f64 = 830.0;
 /// conf.json 的 `minWidth`，窗口**逻辑**宽的物理下限（tao 经 `WM_GETMINMAXINFO` 强制）。
 ///
 /// ⚠️ 必须与 `tauri.conf.json` 的 `minWidth` 保持一致。
-pub const MIN_WIDTH: f64 = 1080.0;
+///
+/// 1080 → 640：用户反馈 Windows 贴靠分屏只能占 2/3、分不了半屏 —— 1080p@125% 的逻辑宽 1536，
+/// 半屏 768 < 1080，系统只好给 1080。640 覆盖 1080p@150%（半屏 640）、1366×768（683）、
+/// 1080p@125%（768）。窄窗口下的布局由前端 CSS 自适应（`src/styles/global.css` 末尾「窄窗口」一节）。
+pub const MIN_WIDTH: f64 = 640.0;
 /// conf.json 的 `minHeight`，同上。
 pub const MIN_HEIGHT: f64 = 640.0;
 
@@ -459,7 +463,7 @@ mod tests {
     #[test]
     fn t_rescue_result_is_idempotent() {
         // 含比 MIN_WIDTH/MIN_HEIGHT 还小的屏
-        for work in [(1920.0, 1032.0), (1366.0, 720.0), (1024.0, 720.0), (800.0, 600.0)] {
+        for work in [(1920.0, 1032.0), (1366.0, 720.0), (1024.0, 720.0), (800.0, 600.0), (600.0, 560.0)] {
             let def = default_window_size(work.0, work.1);
             assert_eq!(
                 degenerate_size_rescue(def, work),
@@ -472,7 +476,7 @@ mod tests {
     /// 屏幕本身比下限还小：窗口跟着变小是屏幕限制，不是损坏，不能误判成退化。
     #[test]
     fn t_tiny_screen_is_not_mistaken_for_corruption() {
-        let work = (1024.0, 720.0); // 比 MIN_WIDTH 1080 还窄
+        let work = (600.0, 560.0); // 比 MIN_WIDTH 640 / MIN_HEIGHT 640 还小（缩放拉满的小平板 / 远程桌面）
         let def = default_window_size(work.0, work.1);
         assert!(def.0 < MIN_WIDTH, "前提：这块屏上默认尺寸确实低于 MIN_WIDTH");
         assert_eq!(degenerate_size_rescue(def, work), None, "屏幕小不等于窗口坏");

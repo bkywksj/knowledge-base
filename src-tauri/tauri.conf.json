@@ -17,7 +17,7 @@
         "title": "知识库",
         "width": 1524,
         "height": 830,
-        "minWidth": 1080,
+        "minWidth": 640,
         "minHeight": 640,
         "center": true,
         "decorations": false,

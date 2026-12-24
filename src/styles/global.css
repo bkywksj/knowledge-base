@@ -10617,3 +10617,70 @@ main.ant-layout-content:has(.kb-home) {
 }
 .ant-alert.ant-alert-with-description .ant-alert-description { font-size: 13px; line-height: 1.7; }
 .ant-alert.ant-alert-with-description .ant-alert-icon { margin-top: 3px; margin-inline-end: 10px; }
+
+/* ── 窄窗口（Windows 贴靠分屏半屏）──
+   主窗口最小宽 1080 → 640（2026-12-24 用户反馈分屏只能占 2/3），下面让半屏宽度下不挤不叠。
+   1080p@150% 半屏 640、1366×768 半屏 683、1080p@125% 半屏 768。 */
+
+/* 标题栏：左段 250 + 右侧按钮组 452 在 640 宽放不下，按钮组会盖住标签区。
+   左段去掉为拖窗口预留的空白；版本号胶囊（无更新时）和同步状态文字先收起，有更新时版本胶囊照常显示 */
+@media (max-width: 860px) {
+  .kb-tb-left {
+    min-width: 0;
+  }
+  .kb-tb-actions .kb-upd-idle {
+    display: none;
+  }
+  .kb-tb-actions .kb-sync > span {
+    display: none;
+  }
+}
+/* 首页：按首页自身宽度（不是窗口宽度，笔记面板展开时首页更窄）改成单列 */
+.kb-home {
+  container-type: inline-size;
+}
+@container (max-width: 760px) {
+  .kb-home-head {
+    flex-wrap: wrap;
+  }
+  .kb-home-tools {
+    flex: 1 1 100%;
+  }
+  .kb-home-r4 > *,
+  .kb-home-r5 > * {
+    grid-column: span 12 / span 12;
+  }
+}
+
+/* 设置页：左导航 220 → 160、右侧内边距收窄；「标题说明 ｜ 控件」一行放不下时控件换到下一行，
+   否则三段选择器会把左边标题挤成一字一行 */
+@media (max-width: 860px) {
+  .kb-set-nav {
+    width: 160px;
+    padding: 14px 6px;
+  }
+  .kb-set-scroll {
+    padding: 14px 12px 40px;
+  }
+}
+.kb-set-scroll {
+  container-type: inline-size;
+}
+@container (max-width: 520px) {
+  .kb-set-inner .ant-card-body .flex.items-center.justify-between {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}
+
+/* 编辑器：窗口窄到半屏时收起大纲 / 反向链接侧栏，正文不被压成一条。
+   列宽由 EditorBody 写在行内 style 上（正文 / 拖拽条 / 大纲三列），只能用 !important 盖回单列 */
+@media (max-width: 720px) {
+  .editor-body {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .editor-body > .editor-outline-aside,
+  .editor-body > .editor-outline-splitter {
+    display: none;
+  }
+}

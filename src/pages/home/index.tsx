@@ -1130,7 +1130,7 @@ function DesktopHomePage() {
       </div>
 
       {/* ④ 写作活力（5 指标 + 年度热力图）9 ｜ 问 AI 3；AI 关闭时写作活力占满 */}
-      <div className="grid grid-cols-12 gap-3">
+      <div className="grid grid-cols-12 gap-3 kb-home-r5">
       <Card
         size="small"
         className={aiEnabled ? "col-span-9" : "col-span-12"}
