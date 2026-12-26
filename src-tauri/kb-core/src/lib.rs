@@ -36,6 +36,43 @@ pub mod discovery;
 pub mod plain_text;
 pub mod template_vars;
 
+// ─── 使用准则（服务说明 / CLAUDE.md / AGENTS.md 共用的唯一来源） ─────────
+
+/// 使用准则原文。🔴 外部客户端的服务说明（平铺 / 混合两种）、写进 Codex `AGENTS.md` 的规则块
+/// 都取自这一个文件 —— 要改准则就改 `instructions.md`，别在别处再写一份。
+/// 🔴 混合工具面只直接列出少数工具，准则里只能点名那几个（见 kb-mcp `surface::HOT_TOOLS`，有测试守护）。
+const USAGE_RULES_MD: &str = include_str!("../instructions.md");
+
+/// 准则正文：去掉首行一级标题（标题给人看文件用；服务说明和规则块各有自己的开头）。
+pub fn usage_rules() -> &'static str {
+    let t = USAGE_RULES_MD.trim_start_matches('\u{feff}');
+    if t.starts_with("# ") {
+        t.split_once('\n').map(|(_, rest)| rest).unwrap_or("").trim()
+    } else {
+        t.trim()
+    }
+}
+
+/// 服务说明末尾那句写权限状态。只读时写明两种成因，AI 才知道该让用户去改哪里。
+pub fn write_status(writable: bool) -> &'static str {
+    if writable {
+        "写工具：已启用。"
+    } else {
+        "写工具：当前禁用（客户端配置未加 --writable，或知识库设置里关闭了外部 AI 写权限）。"
+    }
+}
+
+/// 平铺工具面的服务说明。Claude Code 每次对话都会注入它、且只看前 2048 个字符，所以只放准则，
+/// 不再罗列工具名（工具清单客户端本来就有，罗列一遍等于每次对话多付一份 token）。
+pub fn server_instructions(writable: bool) -> String {
+    format!(
+        "本 MCP server 暴露用户的本地知识库（笔记 / 标签 / 双链 / 任务 / 日记 / Prompt / 模板 / 文件夹），\
+         默认过滤回收站、隐藏、加密笔记。\n\n{}\n\n{}",
+        usage_rules(),
+        write_status(writable)
+    )
+}
+
 use anyhow::{Context, Result};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -1041,6 +1078,7 @@ impl KbServer {
     #[tool(
         description = "批量把多条笔记移动到目标文件夹（folder_id=null 移到未分类）。\
                           只改 folder_id，不动 updated_at（避免大量笔记被冒泡到最近更新）。\
+                          先 list_folders 取目标 id；超过 5 条先把「哪些笔记移到哪」列给用户确认。\
                           仅 --writable 模式可用。返回受影响行数。"
     )]
     fn move_notes_batch(
@@ -1194,7 +1232,8 @@ impl KbServer {
     // ─── ✏️ 写工具：create_note_from_template ───────────────────
     #[tool(
         description = "按模板建笔记。title 不传则自动用「模板名 · YYYY-MM-DD」。\
-                          仅 --writable 模式可用。返回 {id, title}。"
+                          用户要建会议记录 / 周报 / 读书笔记这类结构化笔记时优先用它（先 list_templates 取 id），\
+                          别用 create_note 建空白再自己拼结构。仅 --writable 模式可用。返回 {id, title}。"
     )]
     fn create_note_from_template(
         &self,
@@ -1310,6 +1349,8 @@ impl KbServer {
     // ─── ✏️ 写工具：create_task ──────────────────────────────────
     #[tool(description = "创建一个新任务（主任务，不带子任务）。\
                           priority: 0=紧急/1=普通(默认)/2=低；status 自动 0=todo。\
+                          从对话里识别出待办时，先问用户「要加到待办吗」并说明标题和截止日期，确认后再建。\
+                          没有删除任务的工具：建错了用 update_task(mark_done=true) 归档，或请用户在知识库里删。\
                           仅 --writable 模式可用。返回 {id, title}。")]
     fn create_task(
         &self,
@@ -1422,7 +1463,9 @@ impl KbServer {
 
     // ─── ✏️ 写工具：update_note ─────────────────────────────────
     #[tool(description = "按 id 更新笔记。title / content / folder_id 都是可选，\
-                          只更新传入的字段。会拒绝改加密笔记。仅 --writable 模式可用。")]
+                          只更新传入的字段。会拒绝改加密笔记。content 是整篇替换、没有撤销，\
+                          改前先 get_note 拿到原文。拆分 / 合并笔记时，旧笔记改成指向新笔记的索引（「已并入 #新id」），\
+                          不要直接删。仅 --writable 模式可用。")]
     fn update_note(
         &self,
         Parameters(args): Parameters<UpdateNoteArgs>,
@@ -1547,19 +1590,7 @@ impl ServerHandler for KbServer {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("kb-mcp", env!("CARGO_PKG_VERSION")))
             .with_protocol_version(ProtocolVersion::V_2024_11_05)
-            .with_instructions(format!(
-                "本 MCP server 暴露本地知识库（笔记 / 标签 / 双链 / 任务 / 日记 / Prompt / 文件夹）。\
-                 读工具：search_notes / get_note / list_recent_notes / list_tags / search_by_tag / \
-                 get_backlinks / list_daily_notes / list_tasks / list_subtasks / \
-                 get_prompt / list_prompts / list_folders / list_notes_by_folder / \
-                 list_templates / list_trash。\
-                 写工具：create_note / update_note / delete_note / move_notes_batch / \
-                 add_tag_to_note / remove_tag_from_note / create_task / update_task / \
-                 create_folder / rename_folder / move_folder / reorder_folders / \
-                 create_note_from_template / restore_note_from_trash（{}）。\
-                 默认过滤回收站、隐藏、加密笔记，保护隐私。",
-                if self.writable { "已启用" } else { "当前禁用：客户端配置未加 --writable，或知识库设置里关闭了外部 AI 写权限" }
-            ))
+            .with_instructions(server_instructions(self.writable))
     }
 }
 
@@ -2658,6 +2689,19 @@ fn strip_tags(html: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Claude Code 只看服务说明的前 2048 个 UTF-16 码元，超出部分模型根本看不到
+    #[test]
+    fn server_instructions_fit_client_limit() {
+        for w in [true, false] {
+            let s = server_instructions(w);
+            let units = s.encode_utf16().count();
+            assert!(units <= 2048, "服务说明 {units} 码元，超过 2048");
+            assert!(s.contains(usage_rules()));
+        }
+        assert!(!usage_rules().starts_with('#'), "准则正文不该带文件标题");
+        assert!(!usage_rules().is_empty());
+    }
 
     #[test]
     fn lenient_id_accepts_int_and_string() {

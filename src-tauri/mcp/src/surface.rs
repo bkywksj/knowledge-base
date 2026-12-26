@@ -128,8 +128,19 @@ pub fn is_meta_tool(name: &str) -> bool {
     matches!(name, SEARCH_TOOL | DESCRIBE_TOOL | INVOKE_TOOL)
 }
 
-/// 混合模式的 instructions（≤2048 字符，只点名热工具与元工具）。writable 决定写工具那句怎么说
+/// 混合模式的 instructions（≤2048 字符，只点名热工具与元工具）。writable 决定写工具那句怎么说。
+/// 使用准则与平铺模式同一份（`kb_core::usage_rules`），这里只多一段元工具用法。
 pub fn hybrid_instructions(writable: bool) -> String {
+    format!(
+        "{}\n\n{}\n\n{}",
+        hybrid_head(),
+        kb_core::usage_rules(),
+        kb_core::write_status(writable)
+    )
+}
+
+/// 混合模式说明的开头：元工具怎么用
+fn hybrid_head() -> String {
     format!(
         "本 MCP server 暴露用户本地知识库（笔记 / 标签 / 双链 / 任务 / 日记 / Prompt / 文件夹），精简工具面。\n\
          直接列出的常用工具：search_notes / get_note / list_recent_notes / list_tags / search_by_tag / \
@@ -139,13 +150,7 @@ pub fn hybrid_instructions(writable: bool) -> String {
          1. 先 {SEARCH_TOOL}(query) 按关键词搜（中英文都行，如「双链」「回收站」「日记」），结果第 1 条附完整参数；\n\
          2. 其余条目用 {DESCRIBE_TOOL}(name) 看参数；\n\
          3. 用 {INVOKE_TOOL}(name, arguments) 调用，与直接调用完全等价。\n\
-         没搜过就不要回答「没有这个能力」。\n\
-         写工具{}。默认过滤回收站、隐藏、加密笔记，保护隐私。",
-        if writable {
-            "已启用"
-        } else {
-            "当前禁用：客户端配置未加 --writable，或知识库设置里关闭了外部 AI 写权限"
-        }
+         没搜过就不要回答「没有这个能力」。默认过滤回收站、隐藏、加密笔记，保护隐私。"
     )
 }
 
@@ -464,7 +469,9 @@ mod surface_tests {
     fn hybrid_instructions_constraints() {
         for w in [true, false] {
             let ins = hybrid_instructions(w);
-            assert!(ins.chars().count() <= 2048);
+            // Claude Code 按 UTF-16 码元截断；中文一字一码元，emoji 等会占两个
+            assert!(ins.encode_utf16().count() <= 2048);
+            assert!(ins.contains(kb_core::usage_rules()), "准则应与平铺模式同一份");
             assert!(ins.contains(SEARCH_TOOL) && ins.contains(INVOKE_TOOL));
             // 点名的工具只能是热工具或元工具（反重力把没列出的名字当 not enabled）
             for t in real_tools() {
