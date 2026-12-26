@@ -577,6 +577,8 @@ VERSION = 'x.y.z'
 NOTES = '<更新说明>'
 GITHUB_BASE = f'https://github.com/bkywksj/knowledge-base-release/raw/main/releases/v{VERSION}'
 R2_BASE = f'https://pub-9d9e6c0cb6934fb0a0c505e3c64f39b2.r2.dev/knowledge-base/v{VERSION}'
+# 下载加速（两台香港服务器按需缓存 R2）；同版本号重传过包时缓存最多 1 小时才更新
+DL_BASE = f'https://dl.ruoyi.plus/knowledge-base/v{VERSION}'
 RELEASE_DIR = f'releases/v{VERSION}'
 
 def read_sig(path):
@@ -617,7 +619,12 @@ with open('update.json', 'w', encoding='utf-8') as f:
     json.dump(build(GITHUB_BASE), f, ensure_ascii=False, indent=2)
 # R2 版 → 备档到 git（方便排查），同时上传到 R2
 with open('update-r2.json', 'w', encoding='utf-8') as f:
-    json.dump(build(R2_BASE), f, ensure_ascii=False, indent=2)
+    # 安装包地址走下载加速，R2 原地址写进 mirrors 当备源
+    r2 = build(R2_BASE)
+    r2['mirrors'] = {k: [v['url']] for k, v in r2['platforms'].items()}
+    for v in r2['platforms'].values():
+        v['url'] = v['url'].replace(R2_BASE, DL_BASE)
+    json.dump(r2, f, ensure_ascii=False, indent=2)
 print('✅ 两份 update.json 已生成')
 ```
 
@@ -1045,9 +1052,9 @@ curl -I "https://pub-9d9e6c0cb6934fb0a0c505e3c64f39b2.r2.dev/knowledge-base/vX.Y
 | M5 ScheduleWakeup 轮询 CI | 同桌面步骤 6，盯 `Android Build` run（`head_branch=mobile-vx.y.z`），~20–30 分钟 |
 | M6 下载产物 | CI 完成后产物在 GitHub Release 草稿（tag = `mobile-vx.y.z`）+ Actions Artifact（名 `knowledge-base-android-release-vx.y.z`）。从 Release assets 或 Artifact zip 取 `Knowledge.Base_x.y.z_android-arm64.apk` + `.aab`，下到 `releases/mobile-vx.y.z/`（release 仓）。校验 APK 是 release 体积（~20–120MB，不是 ~345MB 的 debug） |
 | M7 上传 R2 | `~/bin/rclone.exe copy "releases/mobile-vx.y.z/Knowledge.Base_x.y.z_android-arm64.apk" r2:downloads/knowledge-base/mobile-vx.y.z/`；`.aab` 同样 |
-| M8 生成 `update-mobile.json` + `update-mobile-r2.json` | 扁平结构（无 minisign signature，Android 自己验 APK 签名）：`{"version":"x.y.z","notes":"...","pub_date":"...","url":"<base>/Knowledge.Base_x.y.z_android-arm64.apk"}`。两份只有 `url` 的 base 不同：GitHub 版 base = `https://github.com/bkywksj/knowledge-base-release/raw/main/releases/mobile-vx.y.z`，R2 版 base = `https://pub-...r2.dev/knowledge-base/mobile-vx.y.z`。写到 release 仓根目录 |
+| M8 生成 `update-mobile.json` + `update-mobile-r2.json` | 扁平结构（无 minisign signature，Android 自己验 APK 签名）：`{"version":"x.y.z","notes":"...","pub_date":"...","url":"<base>/Knowledge.Base_x.y.z_android-arm64.apk"}`。两份只有 `url` 的 base 不同：GitHub 版 base = `https://github.com/bkywksj/knowledge-base-release/raw/main/releases/mobile-vx.y.z`，R2 版 base = `https://dl.ruoyi.plus/knowledge-base/mobile-vx.y.z`（下载加速，文件仍上传到 R2）。写到 release 仓根目录 |
 | M9 上传 R2 `update-mobile.json` | `~/bin/rclone.exe copy update-mobile-r2.json r2:downloads/knowledge-base/` → `~/bin/rclone.exe moveto r2:downloads/knowledge-base/update-mobile-r2.json r2:downloads/knowledge-base/update-mobile.json`；curl 验证 200 |
-| M9.5 更新 R2 `mobile-versions.json` | 文档站下载页的 Android 卡与历史版本读这个（构建前由文档站 `scripts/sync/sources/mobile-releases.mjs` 拉，写进 `src/data/mobile-releases.json`）。curl 拉 `https://pub-...r2.dev/knowledge-base/mobile-versions.json`（不存在则初始化 `{"versions":[]}`）→ 去重后头部插入 `{version:"mobile-vx.y.z", notes:..., pub_date:now UTC, apk_url:".../mobile-vx.y.z/Knowledge.Base_x.y.z_android-arm64.apk", aab_url:".../...aab"}`（apk_url/aab_url 用 R2 base）→ `~/bin/rclone.exe copyto` 覆盖 `r2:downloads/knowledge-base/mobile-versions.json`；顺手 `~/bin/rclone.exe copyto` 把 APK 也覆盖到 `r2:downloads/knowledge-base/mobile-latest.apk`（稳定链接，mobile.md 指向它）|
+| M9.5 更新 R2 `mobile-versions.json` | 文档站下载页的 Android 卡与历史版本读这个（构建前由文档站 `scripts/sync/sources/mobile-releases.mjs` 拉，写进 `src/data/mobile-releases.json`）。curl 拉 `https://pub-...r2.dev/knowledge-base/mobile-versions.json`（不存在则初始化 `{"versions":[]}`）→ 去重后头部插入 `{version:"mobile-vx.y.z", notes:..., pub_date:now UTC, apk_url:".../mobile-vx.y.z/Knowledge.Base_x.y.z_android-arm64.apk", aab_url:".../...aab"}`（apk_url 用 `https://dl.ruoyi.plus/knowledge-base/...` 下载加速地址，aab_url 用 R2 base）→ `~/bin/rclone.exe copyto` 覆盖 `r2:downloads/knowledge-base/mobile-versions.json`；顺手 `~/bin/rclone.exe copyto` 把 APK 也覆盖到 `r2:downloads/knowledge-base/mobile-latest.apk`（稳定链接，mobile.md 指向它）|
 | M10 更新 README + 推 release 仓 | 在 README 的「移动端（Android）」区块加下载行 + 移动端版本历史条目（**下载链接写 R2 绝对直链**，历史版本尤其不能用 `releases/...` 相对路径）；全量仓 `git add -A && git commit -m "release(mobile): vx.y.z" && git pull --rebase origin main && git push origin main`（只推 GitHub）。**Gitee 走精简仓**：按「步骤 10.1」把 `releases/` 换成最新桌面版 + 本次移动版 → orphan 塌缩 → `gitee_repo_clear` 清空远端 → 普通推 → gc |
 | M11 publish GitHub Release | 把 `mobile-vx.y.z` 的 draft Release 改 `draft:false`（PATCH，name=`知识库 移动端 vx.y.z`，body=更新说明）。注意 CI 在哪个仓就 publish 哪个仓的 |
 | M12 触发文档站重建 | 改 docs 仓 `public/.last-release-mobile.json`（2026-11-03 迁 Astro 前在 `docs/public/`；`{version:"mobile-vx.y.z", published_at:now UTC}`）→ `git add public/.last-release-mobile.json && git commit -m "chore: 同步移动端 vx.y.z"` → Sigil `git_push` 推 `remote=gitee`（`gitee`）与 `remote=github`（`github1`）（docs 仓没有 origin；不跑本地 git push），EdgeOne 自动重建 → 构建前同步脚本重新拉 R2 `mobile-versions.json` → 下载页 Android 卡显示新版本 |
