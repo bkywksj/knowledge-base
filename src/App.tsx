@@ -18,6 +18,7 @@ import { CloseRequestedListener } from "@/components/ui/CloseRequestedListener";
 import { UpdaterProvider } from "@/components/updater/UpdaterProvider";
 import { AppLockGate } from "@/components/applock/AppLockGate";
 import { SettingsSyncListener } from "@/components/settings/SettingsSyncListener";
+import { ClientAutoUpdateListener } from "@/components/settings/ClientAutoUpdateListener";
 import { applyNativeSafeTop, syncSystemBars } from "@/lib/systemBars";
 
 // 紧急提醒窗口 / 迁移 splash 等子窗口共用同一个 React bundle，
@@ -225,6 +226,8 @@ function App() {
           {IS_MAIN_WINDOW && <DataDirMissingNotice />}
           {IS_MAIN_WINDOW && <DbRecoveryNotice />}
           {IS_MAIN_WINDOW && <FirstRunDataHint />}
+          {/* 已接入的 Claude Code / Codex 实例：规则过期自动更新、kb-mcp 路径失效自动修正 */}
+          {IS_MAIN_WINDOW && <ClientAutoUpdateListener />}
         </ErrorBoundary>
       </AntdApp>
       <GlobalNativeTooltip />

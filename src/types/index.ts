@@ -2371,3 +2371,71 @@ export interface AiImportOutcome {
   errors?: string[];
   message?: string;
 }
+
+// ─── 外部 AI 命令行客户端接入（Claude Code / Codex 多实例 + 规则托管区） ───
+
+/** 命令行客户端种类，对齐 Rust `client_integration::CliKind` */
+export type CliKind = "claude_code" | "codex";
+
+/** 规则文件（CLAUDE.md / AGENTS.md）现状，对齐 Rust `guidance::GuidanceState` */
+export type GuidanceState = "missing" | "no_block" | "up_to_date" | "outdated" | "legacy";
+
+/** 设置页实例列表的一行，对齐 Rust `commands::mcp::CliInstanceInfo` */
+export interface CliInstanceInfo {
+  kind: CliKind;
+  configPath: string;
+  guidancePath: string;
+  /** 默认（全局）那一项 */
+  isGlobal: boolean;
+  /** 智码实例号（全局项为 null） */
+  instanceNumber: number | null;
+  configExists: boolean;
+  installed: boolean;
+  writable: boolean;
+  /** 规则文件读失败时为 null，原因在 error */
+  guidanceState: GuidanceState | null;
+  /** 配置 / 规则文件读不了、解析不了的原因 */
+  error: string | null;
+}
+
+export interface CliInstallResult {
+  configPath: string;
+  guidancePath: string;
+  createdNew: boolean;
+  overwritten: boolean;
+  entryName: string;
+  guidanceWritten: boolean;
+  /** 规则文件里有旧版长模板：没动它，需要问用户要不要替换 */
+  legacyFound: boolean;
+  guidanceError: string | null;
+}
+
+export interface CliUninstallResult {
+  configPath: string;
+  removed: boolean;
+  guidanceRemoved: boolean;
+}
+
+/** 规则文件写入前后的全文（替换旧版规则前给用户看） */
+export interface GuidancePreview {
+  guidancePath: string;
+  state: GuidanceState;
+  current: string;
+  next: string;
+}
+
+/** 启动时自动更新的结果，对齐 Rust `commands::mcp::ClientAutoUpdateReport` */
+export interface ClientAutoUpdateReport {
+  guidance: {
+    kind: CliKind;
+    guidancePath: string;
+    isGlobal: boolean;
+    instanceNumber: number | null;
+  }[];
+  commands: {
+    /** claude_code / codex / claude_desktop / cursor */
+    client: string;
+    configPath: string;
+    instanceNumber: number | null;
+  }[];
+}

@@ -1356,6 +1356,13 @@ pub fn run() {
             commands::mcp::mcp_install_to_client,
             commands::mcp::mcp_uninstall_from_client,
             commands::mcp::mcp_check_install_status,
+            // Claude Code / Codex 多实例接入 + CLAUDE.md / AGENTS.md 规则托管区
+            commands::mcp::mcp_list_cli_instances,
+            commands::mcp::mcp_install_cli_instance,
+            commands::mcp::mcp_uninstall_cli_instance,
+            commands::mcp::mcp_preview_cli_guidance,
+            commands::mcp::mcp_apply_cli_guidance,
+            commands::mcp::mcp_auto_update_clients,
             commands::mcp::mcp_get_setup_doc,
             commands::mcp::mcp_get_ai_writable,
             commands::mcp::mcp_set_ai_writable,

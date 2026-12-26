@@ -31,6 +31,7 @@ import {
 import { ExternalLink, Folder, Server, Trash2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { McpHttpSection } from "./McpHttpSection";
+import { CliInstancesPanel } from "./CliInstancesPanel";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { MarkdownContent as Markdown } from "@/components/ai/MarkdownContent";
 import { save as saveDialog, open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -46,7 +47,8 @@ interface ClaudeCodeTemplate {
   settingsSnippetWritable: string;
 }
 
-type InstallTarget = "claudedesktop" | "cursor" | "claudecode" | "dsh";
+/** 单实例客户端一键安装。Claude Code / Codex 有多实例，走 CliInstancesPanel */
+type InstallTarget = "claudedesktop" | "cursor" | "dsh";
 
 interface InstallResult {
   configPath: string;
@@ -561,17 +563,36 @@ export function MCPServerSection() {
                   {
                     key: "claude-code",
                     label: "Claude Code (CLI) ✨",
-                    children: claudeCodeTpl ? (
-                      <ClaudeCodeBlock
-                        tpl={claudeCodeTpl}
-                        onCopy={copyConfig}
-                        onSaveAs={() => void saveClaudeMdAs()}
-                        onOpenClaudeDir={() => void openClaudeDir()}
-                        onInstall={handleInstall}
-                      />
-                    ) : (
-                      <Empty description="模板未加载" />
+                    children: (
+                      <div>
+                        <CliInstancesPanel kind="claude_code" />
+                        <Collapse
+                          className="mt-4"
+                          size="small"
+                          items={[
+                            {
+                              key: "manual",
+                              label: "手动配置（不想让知识库改配置文件时用）",
+                              children: claudeCodeTpl ? (
+                                <ClaudeCodeBlock
+                                  tpl={claudeCodeTpl}
+                                  onCopy={copyConfig}
+                                  onSaveAs={() => void saveClaudeMdAs()}
+                                  onOpenClaudeDir={() => void openClaudeDir()}
+                                />
+                              ) : (
+                                <Empty description="模板未加载" />
+                              ),
+                            },
+                          ]}
+                        />
+                      </div>
                     ),
+                  },
+                  {
+                    key: "codex",
+                    label: "Codex",
+                    children: <CliInstancesPanel kind="codex" />,
                   },
                   {
                     key: "claude-ro",
@@ -1240,10 +1261,9 @@ interface ClaudeCodeBlockProps {
   onCopy: (text: string, label: string) => void;
   onSaveAs: () => void;
   onOpenClaudeDir: () => void;
-  onInstall: (target: InstallTarget, writable: boolean, label: string) => void;
 }
 
-function ClaudeCodeBlock({ tpl, onCopy, onSaveAs, onOpenClaudeDir, onInstall }: ClaudeCodeBlockProps) {
+function ClaudeCodeBlock({ tpl, onCopy, onSaveAs, onOpenClaudeDir }: ClaudeCodeBlockProps) {
   // 注：不用 space-y-* —— TailwindCSS 4 的 space utilities 在 antd 组件嵌套
   // 场景下偶尔被覆盖（Alert 内部样式优先级），改用每块显式 mt-5 兜底。
   return (
@@ -1251,17 +1271,16 @@ function ClaudeCodeBlock({ tpl, onCopy, onSaveAs, onOpenClaudeDir, onInstall }: 
       <Alert
         type="info"
         showIcon
-        message="把这里的两段文本放到你的 Claude Code 配置里"
+        message="自己把这两段文本放到 Claude Code 配置里"
         description={
           <ol style={{ marginBottom: 0, paddingLeft: 20 }}>
             <li>
-              <code>CLAUDE.md</code> 复制 / 另存为到某个项目根（或 <code>~/.claude/CLAUDE.md</code>），
-              告诉 Claude 怎么用知识库工具
+              把下面的规则段落加到 <code>CLAUDE.md</code>（项目根或 <code>~/.claude/CLAUDE.md</code>）。
+              保留首尾的标记行，以后升级时才能自动更新
             </li>
             <li>
-              <strong>「一键安装到 Claude Code」</strong>会把 mcpServers 自动写到{" "}
-              <code>~/.claude.json</code>（与 tauri-cc 同一份文件，merge 不覆盖其它 server）；
-              不想自动写也可以复制下方 JSON 自己改
+              把 mcpServers 片段合并进 <code>~/.claude.json</code>（智码实例是{" "}
+              <code>~/.claude-instance-N/.claude.json</code>）
             </li>
             <li>
               在某个项目目录里跑 <code>claude</code>，对话里说「找一下我笔记里关于 X」试试
@@ -1326,8 +1345,6 @@ function ClaudeCodeBlock({ tpl, onCopy, onSaveAs, onOpenClaudeDir, onInstall }: 
                   label="settings.json 只读"
                   hint="LLM 只能搜不能改你的笔记。安全默认。"
                   onCopy={onCopy}
-                  installer={{ target: "claudecode", writable: false, clientLabel: "Claude Code" }}
-                  onInstall={onInstall}
                 />
               ),
             },
@@ -1340,8 +1357,6 @@ function ClaudeCodeBlock({ tpl, onCopy, onSaveAs, onOpenClaudeDir, onInstall }: 
                   label="settings.json 可写"
                   hint="加 --writable 后 Claude 能 create_note / update_note / add_tag_to_note。慎用。"
                   onCopy={onCopy}
-                  installer={{ target: "claudecode", writable: true, clientLabel: "Claude Code" }}
-                  onInstall={onInstall}
                 />
               ),
             },

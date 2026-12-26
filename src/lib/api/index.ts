@@ -150,6 +150,12 @@ import type {
   ScratchPolicy,
   NoteExcerpt,
   UpdaterSnapshot,
+  CliKind,
+  CliInstanceInfo,
+  CliInstallResult,
+  CliUninstallResult,
+  GuidancePreview,
+  ClientAutoUpdateReport,
 } from "@/types";
 
 /** 系统相关 API */
@@ -514,6 +520,24 @@ export const whiteboardApi = {
    */
   noteExcerpts: (noteIds: number[]) =>
     invoke<NoteExcerpt[]>("get_note_excerpts", { noteIds }),
+};
+
+/**
+ * 外部 AI 命令行客户端（Claude Code / Codex）接入：每个实例 = 连接配置 + 规则文件（CLAUDE.md / AGENTS.md），
+ * 接入 / 取消接入时两样一起写 / 一起删。`configPath` 必须取自 `listInstances`，后端不认别的路径。
+ */
+export const aiClientApi = {
+  listInstances: () => invoke<CliInstanceInfo[]>("mcp_list_cli_instances"),
+  install: (kind: CliKind, configPath: string, writable: boolean) =>
+    invoke<CliInstallResult>("mcp_install_cli_instance", { kind, configPath, writable }),
+  uninstall: (kind: CliKind, configPath: string) =>
+    invoke<CliUninstallResult>("mcp_uninstall_cli_instance", { kind, configPath }),
+  previewGuidance: (kind: CliKind, configPath: string) =>
+    invoke<GuidancePreview>("mcp_preview_cli_guidance", { kind, configPath }),
+  applyGuidance: (kind: CliKind, configPath: string) =>
+    invoke<void>("mcp_apply_cli_guidance", { kind, configPath }),
+  /** 启动时跑一次：更新已接入实例里过期的规则、修正失效的 sidecar 路径 */
+  autoUpdate: () => invoke<ClientAutoUpdateReport>("mcp_auto_update_clients"),
 };
 
 /** 临时打开的外部 .md：要不要同步到其它设备、要不要存历史版本（默认都关） */

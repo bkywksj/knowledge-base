@@ -21,6 +21,10 @@ pub mod daily;
 pub mod daily_import;
 pub mod data_dir;
 pub mod db_recovery;
+// 外部 AI 客户端一键接入（连接层）：Claude Code / Codex 多实例、Claude Desktop、Cursor、DeepSeek Harness 的配置读写
+pub mod client_integration;
+// 外部 AI 客户端一键接入（规则层）：CLAUDE.md / AGENTS.md 里的托管区，启动时自动更新
+pub mod guidance;
 // DeepSeek Harness 一键接入：读写 ~/.dsh/cordis.patch.yml 里本应用那段带标记的块（与 reeve 同一份实现）
 pub mod dsh_patch;
 // 紧急待办全屏窗口仅桌面端（移动端无多窗口概念）

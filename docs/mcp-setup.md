@@ -1,4 +1,4 @@
-# kb-mcp · 把知识库接到 Claude Desktop / Cursor
+# kb-mcp · 把知识库接到 Claude Code / Codex / Claude Desktop / Cursor
 
 `kb-mcp` 是一个独立的 MCP（Model Context Protocol）Server sidecar。它把本地知识库以 stdio MCP 协议暴露出来，让 Claude Desktop / Cursor / Cherry Studio 等任何兼容 MCP 的 LLM 客户端都能直接搜索、读取你的笔记。
 
@@ -60,6 +60,33 @@ pnpm build:mcp:debug     # debug 模式（编译快）
 | Linux | `~/.local/share/com.agilefr.kb/app.db` |
 
 > 多开实例：默认实例在 `app.db`；第 N 个实例在 `instance-N/app.db`。
+
+## 接入 Claude Code / Codex（推荐一键接入）
+
+知识库「设置 → MCP 服务器 → 外部客户端配置」的 Claude Code、Codex 两个 Tab 会列出本机所有实例：
+
+| 客户端 | 默认（全局） | 智码多实例 |
+|---|---|---|
+| Claude Code | `~/.claude.json` + `~/.claude/CLAUDE.md` | `~/.claude-instance-N/.claude.json` + `CLAUDE.md` |
+| Codex | `~/.codex/config.toml` + `~/.codex/AGENTS.md` | `~/.codex-instance-N/config.toml` + `AGENTS.md` |
+
+每个实例点「接入（只读 / 可写）」，会写两样：
+
+1. **连接配置**：`mcpServers.knowledge-base`（Codex 是 `[mcp_servers.knowledge-base]`），其它 MCP 与你在条目里加的键都保留；
+2. **使用规则**：在 `CLAUDE.md` / `AGENTS.md` 末尾加一段带标记的规则，块外内容不动：
+
+```markdown
+<!-- KNOWLEDGE-BASE:GUIDANCE:BEGIN v1 -->
+...
+<!-- KNOWLEDGE-BASE:GUIDANCE:END -->
+```
+
+- Claude Code 的规则只有几行：完整使用准则随 MCP 连接自动下发（服务说明），每次对话不必在 CLAUDE.md 里重复付一份 token。Codex 的规则写全。
+- **自动更新**：知识库启动时，已接入实例里过期的规则段落自动换成新版；`kb-mcp` 路径失效（重装到别的目录）也会自动改成当前路径。没接入的实例不碰。
+- **旧版长模板**：以前手动复制进 CLAUDE.md 的那份约 145 行的规则，设置页会提示「发现旧版规则」，看过前后对比、确认后才替换。
+- 改写前都在同目录留备份：`<文件名>.kb.orig`（第一次改之前）与 `<文件名>.kb.bak`（最近一次改之前）。
+- 开发版用 `knowledge-base-dev` 条目与 `KNOWLEDGE-BASE-DEV` 标记，与正式版互不影响。
+- 取消接入会同时删掉连接条目和规则段落。
 
 ## 接入 Claude Desktop
 
