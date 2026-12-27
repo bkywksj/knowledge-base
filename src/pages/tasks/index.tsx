@@ -875,6 +875,7 @@ function DesktopTasksPage() {
                   }
                   count={recentDoneTasks.length}
                   color={token.colorTextTertiary}
+                  collapseKey="done"
                   tasks={recentDoneTasks}
                   onToggle={handleToggle}
                   onDelete={handleDelete}
@@ -897,6 +898,8 @@ function DesktopTasksPage() {
                   // 所以标题要看当前筛选：在「已放弃」列表里写"已完成"会前后矛盾
                   title={filter === "abandoned" ? "已放弃" : "已完成"}
                   count={grouped.done.length}
+                  // 只看已完成 / 已放弃的列表里它就是全部内容，折叠没意义
+                  collapseKey={filter === "done" || filter === "abandoned" ? undefined : "done"}
                   tasks={grouped.done}
                   onToggle={handleToggle}
                   onDelete={handleDelete}
@@ -1062,6 +1065,11 @@ interface SectionProps {
   onToggleSelect?: (id: number) => void;
   /** 显式隐藏标题的留口（备用） */
   hideHeader?: boolean;
+  /**
+   * 给了就能点标题折叠 / 展开（带 ▸ / ▾），状态按这个键记在 localStorage。
+   * QQ 群反馈 2026-12-27：「已完成」堆在下面把列表拉得很长，想像微软 To Do 那样收起来。
+   */
+  collapseKey?: string;
   /** 分类映射（id → category），用于行内渲染分类圆点 */
   categoryMap?: Map<number, TaskCategory>;
 }
@@ -1086,8 +1094,30 @@ function TaskSection({
   onToggleSelect,
   hideHeader,
   categoryMap,
+  collapseKey,
 }: SectionProps) {
   const { message } = AntdApp.useApp();
+  const collapseStorageKey = collapseKey ? `tasks.sectionCollapsed.${collapseKey}` : null;
+  const [collapsed, setCollapsed] = useState(() => {
+    if (!collapseStorageKey) return false;
+    try {
+      return localStorage.getItem(collapseStorageKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+  function toggleCollapsed() {
+    if (!collapseStorageKey) return;
+    setCollapsed((v) => {
+      try {
+        localStorage.setItem(collapseStorageKey, v ? "0" : "1");
+      } catch {
+        // 存不了就只在本次生效
+      }
+      return !v;
+    });
+  }
+  const isCollapsed = !!collapseStorageKey && collapsed;
   // 右键菜单：每个 section 独立 ctx state；同一时刻只有一个 section 弹菜单不冲突
   const ctx = useContextMenu<Task>();
   // 行内展开的 task id 集合（内存态，组件重挂载 / 切视图重置）
@@ -1219,14 +1249,33 @@ function TaskSection({
     <section>
       {!hideHeader && (
         // v4 原型 .grp：组名 + 数量，放在整块卡片里面（原来每组一张卡片、标题在卡片外）
-        <div className="kb-task-sec-head" style={{ color: color ?? undefined }}>
+        <div
+          className="kb-task-sec-head"
+          style={{ color: color ?? undefined, cursor: collapseStorageKey ? "pointer" : undefined, userSelect: collapseStorageKey ? "none" : undefined }}
+          {...(collapseStorageKey
+            ? {
+                role: "button",
+                tabIndex: 0,
+                "aria-expanded": !isCollapsed,
+                title: isCollapsed ? "展开" : "收起",
+                onClick: toggleCollapsed,
+                onKeyDown: (e: React.KeyboardEvent) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    toggleCollapsed();
+                  }
+                },
+              }
+            : {})}
+        >
+          {collapseStorageKey && (isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />)}
           {icon}
           {title}
           <b>{count}</b>
         </div>
       )}
       <div className="kb-task-sec-body">
-        {tasks.map((t, idx) => (
+        {!isCollapsed && tasks.map((t, idx) => (
           <TaskRow
             key={t.id}
             task={t}
