@@ -1642,6 +1642,9 @@ export interface NoteTask {
   note_title: string;
   folder_id: number | null;
   is_daily: boolean;
+  /** 日记日期 YYYY-MM-DD；非日记为 null */
+  daily_date: string | null;
+  note_created_at: string;
   note_updated_at: string;
   /** 0 起的行号；勾选时和 text 一起回传做双重定位 */
   line: number;

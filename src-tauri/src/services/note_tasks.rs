@@ -40,6 +40,9 @@ pub struct NoteTask {
     pub note_title: String,
     pub folder_id: Option<i64>,
     pub is_daily: bool,
+    /// 日记日期 YYYY-MM-DD（非日记为 None），排序用
+    pub daily_date: Option<String>,
+    pub note_created_at: String,
     pub note_updated_at: String,
     pub line: usize,
     pub checked: bool,
@@ -192,7 +195,7 @@ pub fn set_checked(
 // ─── 对外 ───────────────────────────────────────
 
 /// 汇总所有笔记里的任务。`include_done = false` 时只要未完成的。
-/// 顺序：笔记按最近修改在前，笔记内按出现顺序。
+/// 顺序：笔记按日期新的在前（日记用日记日期，其余用创建日期），笔记内按出现顺序。
 pub fn list(db: &Database, include_done: bool) -> Result<Vec<NoteTask>, AppError> {
     let mut out = Vec::new();
     for n in db.list_task_note_candidates()? {
@@ -205,6 +208,8 @@ pub fn list(db: &Database, include_done: bool) -> Result<Vec<NoteTask>, AppError
                 note_title: n.title.clone(),
                 folder_id: n.folder_id,
                 is_daily: n.is_daily,
+                daily_date: n.daily_date.clone(),
+                note_created_at: n.created_at.clone(),
                 note_updated_at: n.updated_at.clone(),
                 line: t.line,
                 checked: t.checked,

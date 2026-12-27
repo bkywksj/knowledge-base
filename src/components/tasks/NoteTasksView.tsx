@@ -6,18 +6,25 @@
  * - 点笔记标题跳到笔记；点任务文字跳到笔记并高亮这一句
  *
  * - 列表 / 看板两种视图（右上角切换，localStorage 记住）；看板见 NoteTasksKanban.tsx
+ * - 笔记排序：按日期（默认，勾选不跳动）/ 按修改时间 / 按标题，见 lib/noteTasks.ts
  *
  * 路由：`/tasks?filter=notes`，入口在待办侧栏「属性 → 笔记任务」。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { App as AntdApp, Button, Checkbox, Empty, Input, Segmented, Spin, theme as antdTheme } from "antd";
+import { App as AntdApp, Button, Checkbox, Empty, Input, Segmented, Select, Spin, theme as antdTheme } from "antd";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CalendarDays, Columns3, FileText, List, RefreshCw, Search } from "lucide-react";
 
 import { noteTaskApi } from "@/lib/api";
-import { groupNoteTasks } from "@/lib/noteTasks";
+import {
+  groupNoteTasks,
+  loadNoteTaskSort,
+  NOTE_TASK_SORT_OPTIONS,
+  saveNoteTaskSort,
+  type NoteTaskSort,
+} from "@/lib/noteTasks";
 import type { NoteTask } from "@/types";
 import { NoteTasksKanban, loadNoteKanbanMode, type NoteKanbanMode } from "./NoteTasksKanban";
 
@@ -42,6 +49,7 @@ export function NoteTasksView() {
   const [tasks, setTasks] = useState<NoteTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState("");
+  const [sort, setSort] = useState<NoteTaskSort>(loadNoteTaskSort);
   /** 正在提交的任务（note_id:line），防止连点 */
   const [pending, setPending] = useState<Set<string>>(new Set());
   const seqRef = useRef(0);
@@ -92,16 +100,17 @@ export function NoteTasksView() {
   }, [load]);
 
   // 列表视图沿用「未完成 / 全部」；看板拉的是全部，「按笔记」分列时再在组件里按 scope 过滤
-  const groups = useMemo(() => groupNoteTasks(tasks, keyword), [tasks, keyword]);
+  const groups = useMemo(() => groupNoteTasks(tasks, keyword, sort), [tasks, keyword, sort]);
   const listGroups = useMemo(
     () =>
       view === "list" && scope === "todo" && fetchAll
         ? groupNoteTasks(
             tasks.filter((t) => !t.checked),
             keyword,
+            sort,
           )
         : groups,
-    [view, scope, fetchAll, tasks, keyword, groups],
+    [view, scope, fetchAll, tasks, keyword, sort, groups],
   );
   const openCount = useMemo(() => tasks.filter((t) => !t.checked).length, [tasks]);
 
@@ -148,6 +157,18 @@ export function NoteTasksView() {
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           style={{ width: 200 }}
+        />
+        <Select<NoteTaskSort>
+          size="small"
+          value={sort}
+          onChange={(v) => {
+            setSort(v);
+            saveNoteTaskSort(v);
+          }}
+          options={NOTE_TASK_SORT_OPTIONS}
+          popupMatchSelectWidth={false}
+          title="笔记排序：按日期 = 日记用日记日期、其余用创建日期，新的在前"
+          style={{ width: 112 }}
         />
         {/* 看板按状态分列时两列已经分开了未完成 / 已完成，这个筛选没意义，先藏起来 */}
         {!statusBoard && (
