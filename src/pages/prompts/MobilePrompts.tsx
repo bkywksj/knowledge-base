@@ -63,6 +63,10 @@ export function MobilePrompts() {
     <div className="mx-auto w-full max-w-[860px] pb-12">
       <MNavBar onBack={() => navigate(-1)} title="提示词" subtitle={loading ? undefined : `${list.length} 条 · 已启用 ${enabledCount} 条`} />
       <div className="m-gutter m-t-cap mt-1">新建和编辑请到桌面端「提示词」页；手机上可查看和启用 / 停用</div>
+      {/* QQ 群反馈 2026-12-27：用户想把「行为规范」塞进提示词常驻，其实常驻笔记更合适（不限长度、手机可设） */}
+      <div className="m-gutter m-t-cap mt-1">
+        想让 AI 每次都遵守一套规范？把规范写成笔记，在 AI 对话里「附加笔记」选上它，再点标签上的图钉设为常驻，以后每个对话都会带上
+      </div>
 
       {loading && list.length === 0 ? (
         <div className="m-t-meta py-10 text-center">加载中…</div>

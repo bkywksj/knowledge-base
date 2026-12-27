@@ -327,6 +327,23 @@ pub fn set_ai_conversation_preset(
         .map_err(|e| e.to_string())
 }
 
+/// 常驻笔记：所有会话每一轮都带上全文（本机设置，手机和电脑各设各的）
+#[tauri::command]
+pub fn get_ai_standing_notes(state: State<'_, AppState>) -> Result<Vec<i64>, String> {
+    crate::services::ai_conversation::ConversationService::standing_note_ids(&state.db)
+        .map_err(|e| e.to_string())
+}
+
+/// 整体覆盖常驻笔记列表，返回去重后的实际列表
+#[tauri::command]
+pub fn set_ai_standing_notes(
+    state: State<'_, AppState>,
+    note_ids: Vec<i64>,
+) -> Result<Vec<i64>, String> {
+    crate::services::ai_conversation::ConversationService::set_standing_note_ids(&state.db, &note_ids)
+        .map_err(|e| e.to_string())
+}
+
 // ─── AI 消息 Commands ────────────────────────
 
 /// 获取对话消息列表

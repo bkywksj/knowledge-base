@@ -980,6 +980,12 @@ export const aiChatApi = {
   setPreset: (conversationId: number, presetId: number | null) =>
     invoke<void>("set_ai_conversation_preset", { conversationId, presetId }),
   /**
+   * 常驻笔记：所有会话（含新建的、智能模式）每一轮都带上全文，常驻在前、会话附加的在后。
+   * 本机设置，手机和电脑各设各的。set 全量覆盖，返回去重后的实际列表。
+   */
+  getStandingNotes: () => invoke<number[]>("get_ai_standing_notes"),
+  setStandingNotes: (noteIds: number[]) => invoke<number[]>("set_ai_standing_notes", { noteIds }),
+  /**
    * 分叉 / 克隆会话：upToMessageId 给了就从那条回答处分叉（只带到那里），不给就整个克隆。
    * 模型、角色、附加笔记、限定文件夹、执行过程都一起带过去。返回新会话。
    */

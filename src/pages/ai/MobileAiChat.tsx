@@ -82,6 +82,8 @@ export function MobileAiChat() {
   const [useSkills, setUseSkills] = useState(true);
   const [presets, setPresets] = useState<PromptTemplate[]>([]);
   const [attached, setAttached] = useState<PickedNote[]>([]);
+  /** 常驻笔记：所有对话每一轮都带上（本机设置） */
+  const [standing, setStanding] = useState<PickedNote[]>([]);
 
   const [modelSheet, setModelSheet] = useState(false);
   const [addModelOpen, setAddModelOpen] = useState(false);
@@ -162,6 +164,21 @@ export function MobileAiChat() {
       .list(true)
       .then(setPresets)
       .catch(() => setPresets([]));
+  }, []);
+
+  // 常驻笔记：只存 id，标题逐个取（取不到的说明笔记已删，不显示）
+  useEffect(() => {
+    let alive = true;
+    aiChatApi
+      .getStandingNotes()
+      .then((ids) =>
+        Promise.all(ids.map((id) => noteApi.get(id).then((n) => ({ id, title: n.title || "未命名笔记" })).catch(() => null))),
+      )
+      .then((list) => alive && setStanding(list.filter((x): x is PickedNote => !!x)))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, []);
 
   // 附加笔记：会话里只存 id，标题逐个取（取不到的说明笔记已删，不显示）
@@ -347,6 +364,22 @@ export function MobileAiChat() {
     } catch (e) {
       message.error(`附加笔记失败: ${e}`);
     }
+  }
+
+  /** 设为常驻 / 取消常驻。设为常驻后从本对话的附加里拿掉，免得两个标签重复 */
+  async function saveStanding(next: PickedNote[], tip: string) {
+    try {
+      await aiChatApi.setStandingNotes(next.map((n) => n.id));
+      setStanding(next);
+      message.success(tip);
+    } catch (e) {
+      message.error(`设置常驻笔记失败: ${e}`);
+    }
+  }
+
+  async function pinNote(n: PickedNote) {
+    await saveStanding([...standing.filter((x) => x.id !== n.id), n], `「${n.title}」已常驻：以后每个对话都会带上`);
+    if (attached.some((x) => x.id === n.id)) await saveAttached(attached.filter((x) => x.id !== n.id));
   }
 
   async function setPreset(id: number | null) {
@@ -547,20 +580,38 @@ export function MobileAiChat() {
           </div>
         )}
         <div>
-          {(attached.length > 0 || preset) && (
+          {(attached.length > 0 || standing.length > 0 || preset) && (
             <div className="m-hscroll mb-2 flex items-center gap-1.5">
               {preset && (
                 <Tag icon={<Wand2 size={12} />} label={preset.title} onRemove={() => void setPreset(null)} removeLabel="不使用提示词" />
               )}
-              {attached.map((n) => (
+              {standing.map((n) => (
                 <Tag
-                  key={n.id}
-                  icon={<BookText size={12} />}
-                  label={n.title}
-                  removeLabel={`移除「${n.title}」`}
-                  onRemove={() => void saveAttached(attached.filter((x) => x.id !== n.id))}
+                  key={`s${n.id}`}
+                  icon={<Pin size={12} />}
+                  label={`常驻：${n.title}`}
+                  removeLabel={`取消常驻「${n.title}」`}
+                  onRemove={() =>
+                    void saveStanding(
+                      standing.filter((x) => x.id !== n.id),
+                      `已取消常驻：「${n.title}」不再自动带上`,
+                    )
+                  }
                 />
               ))}
+              {attached
+                .filter((n) => !standing.some((s) => s.id === n.id))
+                .map((n) => (
+                  <Tag
+                    key={n.id}
+                    icon={<BookText size={12} />}
+                    label={n.title}
+                    removeLabel={`移除「${n.title}」`}
+                    onRemove={() => void saveAttached(attached.filter((x) => x.id !== n.id))}
+                    onPin={() => void pinNote(n)}
+                    pinLabel={`把「${n.title}」设为常驻（每个对话都带上）`}
+                  />
+                ))}
             </div>
           )}
           <div className="m-hscroll flex items-center gap-2 pb-2">
@@ -661,7 +712,7 @@ export function MobileAiChat() {
 
       <NotePickerSheet
         open={pickerOpen}
-        caption={`已选 ${attached.length} 篇 · 整个对话共享，每一轮都会带上全文`}
+        caption={`已选 ${attached.length} 篇 · 整个对话共享，每一轮都会带上全文。想让以后每个对话都带上：选好后点标签上的图钉设为常驻`}
         initial={attached}
         onDone={(notes) => void saveAttached(notes)}
         onClose={() => setPickerOpen(false)}
@@ -733,12 +784,31 @@ function AskBubble({ msg, editing, onMenu }: { msg: AiMessage; editing: boolean;
   );
 }
 
-/** 输入区顶部的已选项：提示词 / 附加笔记，带 × */
-function Tag({ icon, label, onRemove, removeLabel }: { icon: React.ReactNode; label: string; onRemove: () => void; removeLabel: string }) {
+/** 输入区顶部的已选项：提示词 / 常驻笔记 / 附加笔记，带 ×；附加笔记还带图钉（设为常驻） */
+function Tag({
+  icon,
+  label,
+  onRemove,
+  removeLabel,
+  onPin,
+  pinLabel,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onRemove: () => void;
+  removeLabel: string;
+  onPin?: () => void;
+  pinLabel?: string;
+}) {
   return (
     <span className="m-tag max-w-[60%] shrink-0 gap-1 pr-0.5" style={{ background: "var(--m-accent-soft2)", color: "var(--m-accent-ink)" }}>
       {icon}
       <span className="min-w-0 truncate">{label}</span>
+      {onPin && (
+        <button type="button" aria-label={pinLabel} title={pinLabel} className="m-tapx flex h-5 w-5 shrink-0 items-center justify-center" onClick={onPin}>
+          <Pin size={12} />
+        </button>
+      )}
       <button type="button" aria-label={removeLabel} className="m-tapx flex h-5 w-5 shrink-0 items-center justify-center" onClick={onRemove}>
         <X size={12} />
       </button>

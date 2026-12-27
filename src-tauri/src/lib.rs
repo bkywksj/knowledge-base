@@ -1628,6 +1628,8 @@ pub fn run() {
             commands::ai::set_ai_conversation_attached_notes,
             commands::ai::set_ai_conversation_scope_folder,
             commands::ai::set_ai_conversation_preset,
+            commands::ai::get_ai_standing_notes,
+            commands::ai::set_ai_standing_notes,
             commands::ai::archive_ai_conversation_to_note,
             commands::ai::fork_ai_conversation,
             commands::ai::get_ai_conversation_markdown,

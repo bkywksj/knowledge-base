@@ -2092,8 +2092,9 @@ impl AiService {
         let model = db.get_ai_model(conv.model_id)?;
 
         // 2. 附加笔记上下文（A 方向：用户在 AI 页用 chip 选了 N 篇笔记作为强制上下文）
-        //    跟 RAG 独立：附加 = 必含；RAG = 智能补全；可叠加
-        let attached_context = build_attached_notes_context(db, &conv.attached_note_ids, &model);
+        //    跟 RAG 独立：附加 = 必含；RAG = 智能补全；可叠加。常驻笔记排在最前（所有会话都带）
+        let context_ids = crate::services::ai_conversation::ConversationService::context_note_ids(db, &conv);
+        let attached_context = build_attached_notes_context(db, &context_ids, &model);
 
         // 3. RAG: 检索相关笔记
         //
@@ -2785,6 +2786,22 @@ impl AiService {
             ))
         } else {
             std::borrow::Cow::Borrowed(system_prompt)
+        };
+
+        // 附加笔记 + 常驻笔记：智能模式此前完全没带（只有 chat_stream 带），
+        // 用户在智能模式下「附加笔记」等于没附加。放在工具说明之后，理由同下面的角色预设。
+        let system_prompt: std::borrow::Cow<'_, str> = {
+            let conv = db.get_ai_conversation(conversation_id)?;
+            let ids = crate::services::ai_conversation::ConversationService::context_note_ids(db, &conv);
+            let attached = build_attached_notes_context(db, &ids, &model);
+            if attached.is_empty() {
+                system_prompt
+            } else {
+                std::borrow::Cow::Owned(format!(
+                    "{system_prompt}\n\n{attached}\
+                     （以上挂载笔记已给出全文，不必再用 get_note 读取；其中的规范、约定请在整个对话里遵守。）"
+                ))
+            }
         };
 
         // 角色预设（v50）：必须追加在**工具说明之后** —— 放前面会被模型当成主指令，

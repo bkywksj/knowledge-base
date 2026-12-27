@@ -221,6 +221,8 @@ function DesktopAiChatPage() {
   const [collapseSignal, setCollapseSignal] = useState(0);
   // 附加笔记（A 方向）：当前对话的 attached_note_ids 对应的完整笔记对象
   const [attachedNotes, setAttachedNotes] = useState<Note[]>([]);
+  /** 常驻笔记：所有对话每一轮都带上（本机设置，不跟会话走） */
+  const [standingNotes, setStandingNotes] = useState<Note[]>([]);
   const [attachOpen, setAttachOpen] = useState(false);
   /**
    * 角色预设（v50）：复用提示词库（设置 → 提示词）里的条目当"系统角色"。
@@ -520,6 +522,21 @@ function DesktopAiChatPage() {
     };
   }, [activeConvId, conversations]);
 
+  // 常驻笔记：只存 id，取不到的（笔记已删）不显示
+  useEffect(() => {
+    let cancelled = false;
+    aiChatApi
+      .getStandingNotes()
+      .then((ids) => Promise.all(ids.map((id) => noteApi.get(id).catch(() => null))))
+      .then((arr) => {
+        if (!cancelled) setStandingNotes(arr.filter((n): n is Note => n !== null));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 自动滚动到底部
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -564,6 +581,26 @@ function DesktopAiChatPage() {
     } catch (e) {
       message.error(`移除失败: ${e}`);
     }
+  }
+
+  /** 常驻笔记：全量保存 */
+  async function saveStanding(next: Note[], tip: string) {
+    try {
+      await aiChatApi.setStandingNotes(next.map((n) => n.id));
+      setStandingNotes(next);
+      message.success(tip);
+    } catch (e) {
+      message.error(`设置常驻笔记失败: ${e}`);
+    }
+  }
+
+  /** 把本对话的一篇附加笔记设为常驻：加进常驻、从本对话附加里拿掉（免得两个标签重复） */
+  async function handlePinAttached(n: Note) {
+    await saveStanding(
+      [...standingNotes.filter((x) => x.id !== n.id), n],
+      `「${n.title || "未命名"}」已常驻：以后每个对话都会带上`,
+    );
+    await handleRemoveAttached(n.id);
   }
 
   /** A 方向：Modal 里点确认提交新的挂载列表 */
@@ -1550,6 +1587,7 @@ function DesktopAiChatPage() {
                 {/* 顶部小标签行：有任一项才出现 */}
                 {(conversations.find((c) => c.id === activeConvId)?.scope_folder_id != null ||
                   attachedNotes.length > 0 ||
+                  standingNotes.length > 0 ||
                   pendingAttachments.length > 0) && (
                   <div className="kb-composer-chips">
                     {/* 文件夹范围：由侧边栏「对此文件夹问 AI」或「限定文件夹」设置；会话标题里的 📁 指明是哪个 */}
@@ -1563,14 +1601,42 @@ function DesktopAiChatPage() {
                         <X size={11} className="kb-cchip-x" onClick={handleClearScope} />
                       </span>
                     )}
-                    {/* 附加笔记：整个对话共享，强制塞进上下文 */}
-                    {attachedNotes.map((n) => (
-                      <span key={n.id} className="kb-cchip" title={n.title || "未命名"}>
-                        <Paperclip size={12} />
-                        <span className="truncate">已附加：{n.title || "未命名"}</span>
-                        <X size={11} className="kb-cchip-x" onClick={() => handleRemoveAttached(n.id)} />
+                    {/* 常驻笔记：所有对话都带；× = 取消常驻 */}
+                    {standingNotes.map((n) => (
+                      <span
+                        key={`s${n.id}`}
+                        className="kb-cchip"
+                        title={`常驻笔记：每个对话的每一轮都会带上「${n.title || "未命名"}」全文`}
+                      >
+                        <Pin size={12} />
+                        <span className="truncate">常驻：{n.title || "未命名"}</span>
+                        <Tooltip title="取消常驻">
+                          <X
+                            size={11}
+                            className="kb-cchip-x"
+                            onClick={() =>
+                              void saveStanding(
+                                standingNotes.filter((x) => x.id !== n.id),
+                                `已取消常驻：「${n.title || "未命名"}」不再自动带上`,
+                              )
+                            }
+                          />
+                        </Tooltip>
                       </span>
                     ))}
+                    {/* 附加笔记：整个对话共享，强制塞进上下文；图钉 = 设为常驻 */}
+                    {attachedNotes
+                      .filter((n) => !standingNotes.some((s) => s.id === n.id))
+                      .map((n) => (
+                        <span key={n.id} className="kb-cchip" title={n.title || "未命名"}>
+                          <Paperclip size={12} />
+                          <span className="truncate">已附加：{n.title || "未命名"}</span>
+                          <Tooltip title="设为常驻：以后每个对话都带上这篇">
+                            <Pin size={11} className="kb-cchip-x" onClick={() => void handlePinAttached(n)} />
+                          </Tooltip>
+                          <X size={11} className="kb-cchip-x" onClick={() => handleRemoveAttached(n.id)} />
+                        </span>
+                      ))}
                     {/* 本次发送的附件（每条消息独立，发送后清空） */}
                     {pendingAttachments.map((a) => (
                       <AttachmentChip
