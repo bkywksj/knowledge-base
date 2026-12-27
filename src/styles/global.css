@@ -3221,6 +3221,21 @@ body.sidebar-resizing .kb-tb-left {
 .kb-tb-brand:hover {
   background: var(--kb-bg-hover);
 }
+/* 开发版徽章（紧跟软件名）：琥珀色描边小标签 */
+.kb-tb-dev {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  margin-left: -4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  line-height: 1;
+  color: #d97706;
+  box-shadow: inset 0 0 0 1px #d97706;
+}
 .kb-tb-right {
   flex: 1;
   display: flex;

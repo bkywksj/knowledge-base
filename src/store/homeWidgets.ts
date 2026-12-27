@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { Store } from "@tauri-apps/plugin-store";
+import { SETTINGS_STORE_FILE } from "@/lib/appFlavor";
 
 /**
  * 首页卡片的「隐藏（模糊遮盖）」偏好。
@@ -13,7 +14,7 @@ import { Store } from "@tauri-apps/plugin-store";
  */
 
 /** 与 `@/store/index.ts` 的 STORE_FILE 同口径（dev / prod 数据隔离） */
-const STORE_FILE = import.meta.env.DEV ? "dev-settings.json" : "settings.json";
+const STORE_FILE = SETTINGS_STORE_FILE;
 
 /** 持久化键名。主 store 的 payload 里没有同名键，两边不会互相覆盖 */
 const PERSIST_KEY = "homeBlurredWidgets";

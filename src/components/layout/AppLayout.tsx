@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { importApi } from "@/lib/api";
 import { shouldKeepNativeContextMenu } from "@/lib/contextMenuGuard";
+import { IS_DEV_BUILD } from "@/lib/appFlavor";
 import { showExternalMdIntroOnce } from "@/lib/externalMdIntro";
 import { notifyNoteSourceSynced, resolveOpenMdMode } from "@/lib/openMdChoice";
 import { useAppStore } from "@/store";
@@ -707,6 +708,12 @@ export function AppLayout() {
               >
                 <BrandLogo size={22} />
                 <span>知识库</span>
+                {/* 开发版徽章：和正式版同时开着时一眼分清（系统标题 / 托盘提示另有 [DEV]、托盘图标有角标） */}
+                {IS_DEV_BUILD && (
+                  <span className="kb-tb-dev" title="开发版：数据与正式版分开">
+                    DEV
+                  </span>
+                )}
               </button>
             </Tooltip>
             {canTogglePanel && (

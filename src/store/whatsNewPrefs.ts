@@ -1,6 +1,7 @@
 import { Store } from "@tauri-apps/plugin-store";
 
 import { WHATS_NEW_STORAGE_KEY } from "@/lib/whatsNew";
+import { SETTINGS_STORE_FILE } from "@/lib/appFlavor";
 
 /**
  * 「新功能」弹窗的两项偏好：上次看过的版本、是否关闭弹窗。
@@ -12,7 +13,7 @@ import { WHATS_NEW_STORAGE_KEY } from "@/lib/whatsNew";
  */
 
 /** 与 `@/store/index.ts` 的 STORE_FILE 同口径（dev / prod 数据隔离） */
-const STORE_FILE = import.meta.env.DEV ? "dev-settings.json" : "settings.json";
+const STORE_FILE = SETTINGS_STORE_FILE;
 
 const LAST_SEEN_KEY = "whatsNewLastSeenVersion";
 const DISABLED_KEY = "whatsNewDisabled";

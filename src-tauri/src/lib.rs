@@ -1,3 +1,5 @@
+// 开发版 / 正式版区分：给前端注入同一结论、检查 identifier、搬迁旧的开发版偏好文件
+mod app_flavor;
 mod commands;
 // 关闭请求看门狗：WebView 死掉时保证进程仍退得掉（否则唯一出路是任务管理器）
 #[cfg(desktop)]
@@ -93,7 +95,7 @@ fn build_chinese_app_menu(
 
 /// 应用 identifier，必须与 tauri.conf.json 中的 identifier 一致
 /// 用于在 Tauri Builder 启动前估算 app_data_dir（提前判断锁、投递 md 等）
-const IDENTIFIER: &str = "com.agilefr.kb";
+const IDENTIFIER: &str = app_flavor::PROD_IDENTIFIER;
 /// .md 文件投递文件名（单实例守护的轮询 watcher 监听此文件）
 const DELIVER_FILE: &str = "deliver-md.txt";
 
@@ -604,6 +606,7 @@ pub fn run() {
     }
 
     builder = builder
+        .plugin(app_flavor::plugin())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(

@@ -55,6 +55,7 @@ import type { Folder, MobileUpdateInfo, SystemInfo } from "@/types";
 import type { ThemeMode, ThemeCategory } from "@/theme/tokens";
 import { normalizeThemeMode } from "@/theme/tokens";
 import { EDITOR_HIGHLIGHT_SHORTCUT_DEFAULT } from "@/lib/shortcuts/registry";
+import { SETTINGS_STORE_FILE } from "@/lib/appFlavor";
 import {
   DEFAULT_MOBILE_TAB_KEYS,
   MOBILE_TAB_KEYS as ALL_MOBILE_TAB_KEYS,
@@ -359,8 +360,8 @@ export function suggestUiScale(): number {
 }
 
 // 开发/生产数据隔离：dev 用 dev-settings.json，prod 用 settings.json
-// 与后端 cfg!(debug_assertions) 加 dev- 前缀对齐；旧文件由后端 migrate_to_dev_prefix 自动迁移
-const STORE_FILE = import.meta.env.DEV ? "dev-settings.json" : "settings.json";
+// 判定与后端 cfg!(debug_assertions) 同一个结论（见 @/lib/appFlavor）
+const STORE_FILE = SETTINGS_STORE_FILE;
 
 interface AppStore {
   /** 当前亮色主题 */
