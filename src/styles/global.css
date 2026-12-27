@@ -3459,7 +3459,8 @@ body.sidebar-resizing .kb-tb-left {
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 .kb-winbtn > button:hover {
-  background: var(--kb-bg-hover);
+  /* --kb-bg-hover 只有 5%，在标题栏上看不清 */
+  background: color-mix(in srgb, var(--kb-text-primary) 10%, transparent);
   color: var(--kb-text-primary);
 }
 .kb-winbtn > button.close:hover {
