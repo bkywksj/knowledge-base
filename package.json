@@ -1,7 +1,7 @@
 {
   "name": "knowledge_base",
   "private": true,
-  "version": "3.9.5",
+  "version": "4.0.0",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {

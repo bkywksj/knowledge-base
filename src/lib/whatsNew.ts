@@ -29,6 +29,38 @@ export interface WhatsNewEntry {
 /** 新的在前 */
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "4.0.0",
+    items: [
+      {
+        title: "AI 对话：常驻笔记",
+        desc: "在 AI 对话里「附加笔记」后，点标签上的图钉设为常驻，以后每个对话都会自动带上这篇笔记，适合放给 AI 的行为规范、写作要求。智能模式下附加的笔记现在也会生效。",
+        path: "/ai",
+      },
+      {
+        title: "笔记任务勾选后不再乱跳",
+        desc: "待办 → 笔记任务 默认按日期排（日记按日记日期），勾选任务时位置不变；右上角还能切换按修改时间或标题排序。",
+        path: "/tasks?filter=notes",
+        desktopOnly: true,
+      },
+      {
+        title: "「已完成」可以折叠",
+        desc: "待办列表下方的「已完成」点一下标题就能收起来，列表不再被拉得很长，折叠状态会记住。",
+        path: "/tasks",
+        desktopOnly: true,
+      },
+      {
+        title: "Claude Code / Codex 多实例一键接入",
+        desc: "设置 → MCP 服务器 会列出所有 Claude Code / Codex 实例，逐个一键接入；写进 CLAUDE.md / AGENTS.md 的知识库使用规则有新版时，启动会提示一键更新。",
+        desktopOnly: true,
+      },
+      {
+        title: "阅读模式可以右键复制",
+        desc: "阅读模式下选中文字，右键菜单里就有「复制」。",
+        desktopOnly: true,
+      },
+    ],
+  },
+  {
     version: "3.9.2",
     items: [
       {
