@@ -1,30 +1,44 @@
 /**
+ * 右键时要不要保留 WebView 原生菜单（剪切 / 复制 / 粘贴 / 全选）。
+ *
+ * 保留的两种情况：
+ * 1. 在输入区里：`input` / `textarea` / `[contenteditable='true']`；
+ * 2. 在一段已选中的文字上右键 —— 比如阅读模式（编辑器是 `contenteditable="false"`）、
+ *    只读预览里选了字，要能右键「复制」。点在选区外面不算，仍吞掉默认菜单。
+ */
+export function shouldKeepNativeContextMenu(e: MouseEvent): boolean {
+  const target = e.target;
+  if (!(target instanceof Element)) return false;
+  if (target.closest("input, textarea, [contenteditable='true']")) return true;
+  return isOnTextSelection(e.clientX, e.clientY);
+}
+
+/** 坐标是否落在当前（非空）文字选区的某个矩形里 */
+function isOnTextSelection(x: number, y: number): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+  if (sel.toString().trim() === "") return false;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    const rects = sel.getRangeAt(i).getClientRects();
+    for (const r of Array.from(rects)) {
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * 全局右键菜单守卫：在 window 上拦截 contextmenu 事件，阻止 WebView 默认菜单
  * （「返回 / 刷新 / 另存为 / 打印」之类）出现在桌面应用里。
  *
- * **白名单**：`input` / `textarea` / `[contenteditable='true']` 内的右键不阻止 ——
- * 让用户在表单 / 富文本编辑器里仍能用浏览器原生剪切 / 复制 / 粘贴 / 全选菜单。
- *
- * **使用时机**：必须等所有需要右键菜单的位置都接入完自定义菜单后，才能挂载本守卫；
- * 否则那些没接入的位置用户右键会什么都不出，体验更糟。
- *
- * **典型调用**（在 `src/main.tsx` 启动时调一次，通过对应批次开关启用）：
- * ```ts
- * if (!import.meta.env.DEV) {
- *   installContextMenuGuard();
- * }
- * ```
- *
- * dev 模式不挂载是为了保留 DevTools 的「检查元素」选项方便调试。
+ * 白名单见 `shouldKeepNativeContextMenu`。目前主窗口的守卫挂在 `AppLayout` 根节点上
+ * （同一个判断），本函数留给独立窗口按需使用。
  *
  * @returns 卸载函数。一般无需调用（应用整个生命周期都需要守卫）
  */
 export function installContextMenuGuard(): () => void {
   const handler = (e: MouseEvent) => {
-    const target = e.target;
-    if (!(target instanceof HTMLElement)) return;
-    // 表单 / 富文本输入区保留默认菜单
-    if (target.closest("input, textarea, [contenteditable='true']")) return;
+    if (shouldKeepNativeContextMenu(e)) return;
     e.preventDefault();
   };
   window.addEventListener("contextmenu", handler);

@@ -21,6 +21,7 @@ import {
 import { folderApi, hiddenApi, noteApi, trashApi } from "@/lib/api";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { relativeTime } from "@/lib/utils";
+import { shouldKeepNativeContextMenu } from "@/lib/contextMenuGuard";
 import { useAppStore } from "@/store";
 import { LIST_PAGE_SIZE_OPTIONS } from "@/lib/listDensity";
 import type { Folder, Note, PageResult } from "@/types";
@@ -224,8 +225,7 @@ function DesktopHiddenPage() {
       onContextMenu={(e) => {
         // 顶层兜底：列表行有自己的 onContextMenu 会先 preventDefault；
         // 其他位置（标题、空白）走顶层吞掉默认菜单。input 白名单保留浏览器原生菜单
-        const t = e.target as HTMLElement;
-        if (t.closest("input, textarea, [contenteditable='true']")) return;
+        if (shouldKeepNativeContextMenu(e.nativeEvent)) return;
         e.preventDefault();
       }}
     >

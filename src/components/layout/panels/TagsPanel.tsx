@@ -22,6 +22,7 @@ import {
   CornerDownRight,
 } from "lucide-react";
 import { tagApi } from "@/lib/api";
+import { shouldKeepNativeContextMenu } from "@/lib/contextMenuGuard";
 import { buildTagTreeSelectData } from "@/lib/tagTree";
 import { useAppStore } from "@/store";
 import { TagColorPicker, TAG_COLORS } from "@/components/TagColorPicker";
@@ -598,8 +599,7 @@ export function TagsPanel() {
       className="tags-tree-panel flex flex-col h-full"
       style={{ overflow: "hidden" }}
       onContextMenu={(e) => {
-        const t = e.target as HTMLElement;
-        if (t.closest("input, textarea, [contenteditable='true']")) return;
+        if (shouldKeepNativeContextMenu(e.nativeEvent)) return;
         e.preventDefault();
       }}
     >

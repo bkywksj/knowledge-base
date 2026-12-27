@@ -8,6 +8,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { importApi } from "@/lib/api";
+import { shouldKeepNativeContextMenu } from "@/lib/contextMenuGuard";
 import { showExternalMdIntroOnce } from "@/lib/externalMdIntro";
 import { notifyNoteSourceSynced, resolveOpenMdMode } from "@/lib/openMdChoice";
 import { useAppStore } from "@/store";
@@ -669,14 +670,12 @@ export function AppLayout() {
   return (
     <div
       style={{ height: "100vh", display: "flex", flexDirection: "column" }}
-      // 全局右键守卫：input/textarea/[contenteditable=true] 白名单（搜索框 / Tiptap 编辑器
-      // 内部仍走浏览器原生剪切/复制/粘贴菜单），其他位置吞 WebView 默认菜单。
+      // 全局右键守卫：input/textarea/[contenteditable=true] 与「在选中文字上右键」白名单
+      // （搜索框 / Tiptap 编辑器 / 阅读模式选中文字仍走浏览器原生剪切/复制/粘贴菜单），其他位置吞 WebView 默认菜单。
       // 各 panel / 页面已接入的自定义菜单子级 onContextMenu 先跑 preventDefault + ctx.open，
       // 不影响。这相当于提前启用 #16 守卫的等效效果——P0/P1 已接入完，体验全局一致
       onContextMenu={(e) => {
-        const t = e.target as HTMLElement | null;
-        if (!t) return;
-        if (t.closest("input, textarea, [contenteditable='true']")) return;
+        if (shouldKeepNativeContextMenu(e.nativeEvent)) return;
         e.preventDefault();
       }}
     >

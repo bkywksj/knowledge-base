@@ -14,6 +14,7 @@ import { folderApi, trashApi } from "@/lib/api";
 import { useTabsStore } from "@/store/tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { relativeTime } from "@/lib/utils";
+import { shouldKeepNativeContextMenu } from "@/lib/contextMenuGuard";
 import { daysUntilPurge, purgeLabel } from "@/lib/trashPurge";
 import { useAppStore } from "@/store";
 import { LIST_PAGE_SIZE_OPTIONS } from "@/lib/listDensity";
@@ -227,8 +228,7 @@ function DesktopTrashPage() {
       onContextMenu={(e) => {
         // 顶层兜底：列表行有自己的 onContextMenu 会先 preventDefault；
         // 其他位置统一吞 WebView 默认菜单。input 白名单留给搜索框等
-        const t = e.target as HTMLElement;
-        if (t.closest("input, textarea, [contenteditable='true']")) return;
+        if (shouldKeepNativeContextMenu(e.nativeEvent)) return;
         e.preventDefault();
       }}
     >

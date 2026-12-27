@@ -55,6 +55,7 @@ import {
   type ContextMenuEntry,
 } from "@/components/ui/ContextMenuOverlay";
 import { relativeTime, localYmd, todayYmd } from "@/lib/utils";
+import { shouldKeepNativeContextMenu } from "@/lib/contextMenuGuard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { NewNoteButton } from "@/components/NewNoteButton";
 import { NewTodoButton } from "@/components/NewTodoButton";
@@ -673,8 +674,7 @@ function DesktopHomePage() {
       className="kb-home"
       style={{ width: "100%", minHeight: "100%", display: "flex", flexDirection: "column" }}
       onContextMenu={(e) => {
-        const t = e.target as HTMLElement;
-        if (t.closest("input, textarea, [contenteditable='true']")) return;
+        if (shouldKeepNativeContextMenu(e.nativeEvent)) return;
         e.preventDefault();
       }}
     >
