@@ -207,6 +207,8 @@ function App() {
                 <AppRouter />
                 {/* 放在锁里面：锁屏时不弹「其它设备的设置有变化」，解锁后下次同步再问 */}
                 <SettingsSyncListener />
+                {/* 同理放在锁里面：规则过期的弹窗不压在锁屏上，解锁后再问 */}
+                <ClientAutoUpdateListener />
               </AppLockGate>
             ) : (
               <AppRouter />
@@ -226,8 +228,6 @@ function App() {
           {IS_MAIN_WINDOW && <DataDirMissingNotice />}
           {IS_MAIN_WINDOW && <DbRecoveryNotice />}
           {IS_MAIN_WINDOW && <FirstRunDataHint />}
-          {/* 已接入的 Claude Code / Codex 实例：规则过期自动更新、kb-mcp 路径失效自动修正 */}
-          {IS_MAIN_WINDOW && <ClientAutoUpdateListener />}
         </ErrorBoundary>
       </AntdApp>
       <GlobalNativeTooltip />

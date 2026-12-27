@@ -22,7 +22,8 @@
 //! ## 自动更新
 //!
 //! 判断过期不靠版本号，而是**整块逐字比对**当前模板：改了正文忘了升版本号也照样能发现。
-//! 启动时只更新「连接配置里还接着知识库」的实例，没接入的一律不碰（见 [`auto_update_with_home`]）。
+//! 启动时列出「连接配置里还接着知识库」且托管区过期的实例，弹窗问用户「全部更新 / 稍后」，
+//! 不静默改写；没接入的一律不提（见 [`outdated_with_home`] / [`signature`]）。
 
 use std::path::Path;
 
@@ -223,59 +224,68 @@ pub fn remove(path: &Path) -> Result<bool, String> {
     }
 }
 
-// ─── 启动时自动更新 ───────────────────────────────────────────────
+// ─── 启动时的更新提示 ────────────────────────────────────────────
+//
+// 启动时不直接改写，而是列出过期的实例弹窗问「全部更新 / 稍后」（与 reeve / 智码同款）。
+// 「稍后」记下当前规则的签名，同一版规则不再打扰；规则再变（签名变）才重新问。
 
-/// 自动更新了哪个实例的规则（启动提示里列出来）
+/// 规则过期、等用户确认更新的一个实例
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GuidanceUpdate {
+pub struct GuidanceOutdated {
     pub kind: CliKind,
+    /// 前端确认后拿它调 `mcp_apply_cli_guidance`（只认扫描出来的实例）
+    pub config_path: String,
     pub guidance_path: String,
     pub is_global: bool,
     pub instance_number: Option<u32>,
 }
 
-/// 只更新**还接着知识库**、且托管区已过期（[`GuidanceState::Outdated`]）的实例：
-/// - 没接入 / 已取消接入的实例不碰 —— 不然会把规则写回一个不用知识库的客户端；
-/// - 没有托管区（`NoBlock` / `Missing`）不自动加：那是用户还没在设置页点过「接入」，归设置页引导；
-/// - 旧版长模板（`Legacy`）不自动换：块外内容要用户看过确认才动。
+/// 当前规则的签名：版本号 + 两家模板正文的指纹。「稍后」记下它，改了正文（哪怕忘了升版本号）也会重新提示
+pub fn signature() -> String {
+    let both = format!("{}\n{}", wrapped_body(CliKind::ClaudeCode), wrapped_body(CliKind::Codex));
+    let hex = crate::services::hash::sha256_hex(&both);
+    format!("v{GUIDANCE_VERSION}-{}", &hex[..16])
+}
+
+/// 列出**还接着知识库**、且托管区已过期（[`GuidanceState::Outdated`]）的实例：
+/// - 没接入 / 已取消接入的不列 —— 催一个不用知识库的客户端更新规则属于骚扰；
+/// - 没有托管区（`NoBlock` / `Missing`）不列：归设置页每行的「规则」入口引导；
+/// - 旧版长模板（`Legacy`）不列：块外内容要用户看过对比才动。
 ///
-/// 单个文件出错只记日志，不影响别的实例。
-pub fn auto_update_with_home(home: &Path) -> Vec<GuidanceUpdate> {
+/// 单个文件读不了只记日志、跳过。
+pub fn outdated_with_home(home: &Path) -> Vec<GuidanceOutdated> {
     let name = client_entry_name();
     let mut out = Vec::new();
     for kind in [CliKind::ClaudeCode, CliKind::Codex] {
         for inst in client_integration::discover_with_home(home, kind) {
-            match update_if_outdated(&inst, name) {
-                Ok(true) => out.push(GuidanceUpdate {
+            match is_connected_and_outdated(&inst, name) {
+                Ok(true) => out.push(GuidanceOutdated {
                     kind,
+                    config_path: inst.config_path.to_string_lossy().into_owned(),
                     guidance_path: inst.guidance_path.to_string_lossy().into_owned(),
                     is_global: inst.is_global,
                     instance_number: inst.instance_number,
                 }),
                 Ok(false) => {}
-                Err(e) => log::warn!("[mcp] 更新 {} 的规则失败：{e}", inst.guidance_path.display()),
+                Err(e) => log::warn!("[mcp] 检查 {} 的规则失败：{e}", inst.guidance_path.display()),
             }
         }
     }
     out
 }
 
-fn update_if_outdated(inst: &CliInstance, name: &str) -> Result<bool, String> {
+fn is_connected_and_outdated(inst: &CliInstance, name: &str) -> Result<bool, String> {
     if !client_integration::cli_entry_status(inst, name)?.installed {
         return Ok(false);
     }
     let current = read_guidance(&inst.guidance_path)?;
-    if detect_state(current.as_deref(), inst.kind) != GuidanceState::Outdated {
-        return Ok(false);
-    }
-    apply(&inst.guidance_path, inst.kind)?;
-    Ok(true)
+    Ok(detect_state(current.as_deref(), inst.kind) == GuidanceState::Outdated)
 }
 
-pub fn auto_update() -> Vec<GuidanceUpdate> {
+pub fn outdated() -> Vec<GuidanceOutdated> {
     client_integration::home_dir()
-        .map(|h| auto_update_with_home(&h))
+        .map(|h| outdated_with_home(&h))
         .unwrap_or_default()
 }
 
@@ -381,12 +391,12 @@ mod tests {
     }
 
     #[test]
-    fn auto_update_only_touches_connected_outdated_instances() {
+    fn outdated_lists_only_connected_instances_and_writes_nothing() {
         let home = temp_dir();
         let name = client_entry_name();
         let outdated = merge("# 我的\n", K).replace(&format!(" v{GUIDANCE_VERSION} -->"), " v0 -->").replace("不要凭印象编", "旧文案");
 
-        // 全局：接入了 + 规则过期 → 更新
+        // 全局：接入了 + 规则过期 → 列出
         client_integration::install_entry_at(
             &home.join(".claude.json"),
             name,
@@ -395,11 +405,11 @@ mod tests {
         .unwrap();
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::write(home.join(".claude").join("CLAUDE.md"), &outdated).unwrap();
-        // 实例 2：规则过期但没接入 → 不碰
+        // 实例 2：规则过期但没接入 → 不列
         let i2 = home.join(".claude-instance-2");
         std::fs::create_dir_all(&i2).unwrap();
         std::fs::write(i2.join("CLAUDE.md"), &outdated).unwrap();
-        // 实例 3：接入了但没有托管区 → 不自动加
+        // 实例 3：接入了但没有托管区 → 不列
         let i3 = home.join(".claude-instance-3");
         std::fs::create_dir_all(&i3).unwrap();
         client_integration::install_entry_at(
@@ -410,15 +420,24 @@ mod tests {
         .unwrap();
         std::fs::write(i3.join("CLAUDE.md"), "# 只有我的\n").unwrap();
 
-        let updated = auto_update_with_home(&home);
-        assert_eq!(updated.len(), 1);
-        assert!(updated[0].is_global);
-        let g = std::fs::read_to_string(home.join(".claude").join("CLAUDE.md")).unwrap();
-        assert!(g.starts_with("# 我的\n"));
-        assert_eq!(detect_state(Some(&g), K), GuidanceState::UpToDate);
+        let list = outdated_with_home(&home);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].is_global);
+        assert_eq!(list[0].config_path, home.join(".claude.json").to_string_lossy());
+        // 只列不写
+        let g = home.join(".claude").join("CLAUDE.md");
+        assert_eq!(std::fs::read_to_string(&g).unwrap(), outdated);
         assert_eq!(std::fs::read_to_string(i2.join("CLAUDE.md")).unwrap(), outdated);
-        assert_eq!(std::fs::read_to_string(i3.join("CLAUDE.md")).unwrap(), "# 只有我的\n");
-        // 再跑一遍没有可更新的
-        assert!(auto_update_with_home(&home).is_empty());
+        // 用户确认后更新，就不再列出
+        apply(&g, K).unwrap();
+        assert!(std::fs::read_to_string(&g).unwrap().starts_with("# 我的\n"));
+        assert!(outdated_with_home(&home).is_empty());
+    }
+
+    #[test]
+    fn signature_is_stable_and_versioned() {
+        assert_eq!(signature(), signature());
+        assert!(signature().starts_with(&format!("v{GUIDANCE_VERSION}-")));
+        assert_eq!(signature().len(), format!("v{GUIDANCE_VERSION}-").len() + 16);
     }
 }

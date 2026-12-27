@@ -22,7 +22,7 @@ use crate::models::{McpServer, McpServerInput};
 use crate::services::client_integration::{
     self, client_entry_name, CliInstance, CliKind, CommandRepair,
 };
-use crate::services::guidance::{self, GuidanceState, GuidanceUpdate};
+use crate::services::guidance::{self, GuidanceOutdated, GuidanceState};
 use crate::state::AppState;
 
 /// 主应用编译时被 tauri-build 注入的 target triple，
@@ -884,6 +884,8 @@ pub fn mcp_uninstall_cli_instance(
 pub struct GuidancePreview {
     pub guidance_path: String,
     pub state: GuidanceState,
+    /// 要写进去的那一段规则（带首尾标记）
+    pub block: String,
     /// 现在的全文（文件不存在为空串）
     pub current: String,
     /// 写入后的全文
@@ -903,6 +905,7 @@ pub fn mcp_preview_cli_guidance(
     Ok(GuidancePreview {
         guidance_path: inst.guidance_path.to_string_lossy().into_owned(),
         state,
+        block: guidance::wrapped_body(kind),
         current,
         next,
     })
@@ -915,32 +918,36 @@ pub fn mcp_apply_cli_guidance(kind: CliKind, config_path: String) -> Result<(), 
     guidance::apply(&inst.guidance_path, kind)
 }
 
-/// 启动时自动更新的结果（都为空时前端不提示）
+/// 启动时检查的结果
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientAutoUpdateReport {
-    /// 更新了规则的实例
-    pub guidance: Vec<GuidanceUpdate>,
-    /// 修正了 sidecar 路径的配置文件
+    /// 已静默修正 sidecar 路径的配置文件（只改路径、不影响内容，不问）
     pub commands: Vec<CommandRepair>,
+    /// 规则过期、要问用户「全部更新 / 稍后」的实例（空 = 不弹窗）
+    pub outdated: Vec<GuidanceOutdated>,
+    /// 当前规则签名：前端「稍后」时记下，签名没变就不再弹
+    pub signature: String,
 }
 
-/// 启动时跑一次：已接入实例里过期的规则托管区自动更新；sidecar 路径失效（换了安装目录）的条目改成当前路径。
-/// 改之前都会备份；没接入的实例一律不碰。单个文件出错只记日志。
+/// 启动时跑一次：
+/// - sidecar 路径失效（换了安装目录）的条目直接改成当前路径（改前备份）；
+/// - 已接入实例里过期的规则**只列出、不改写**，由前端弹窗问用户。
+///
+/// 没接入的实例一律不碰。单个文件出错只记日志。
 #[tauri::command]
 pub fn mcp_auto_update_clients() -> ClientAutoUpdateReport {
     let commands = locate_sidecar_binary()
         .map(|s| client_integration::repair_commands(client_entry_name(), &s))
         .unwrap_or_default();
-    let guidance = guidance::auto_update();
-    if !guidance.is_empty() || !commands.is_empty() {
-        log::info!(
-            "[mcp] 启动自动更新：规则 {} 处，sidecar 路径 {} 处",
-            guidance.len(),
-            commands.len()
-        );
+    if !commands.is_empty() {
+        log::info!("[mcp] 启动时修正 sidecar 路径 {} 处", commands.len());
     }
-    ClientAutoUpdateReport { guidance, commands }
+    ClientAutoUpdateReport {
+        commands,
+        outdated: guidance::outdated(),
+        signature: guidance::signature(),
+    }
 }
 
 // ─── MCP HTTP 服务（把自家知识库暴露给外部 agent）─────────────

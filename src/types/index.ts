@@ -2420,18 +2420,29 @@ export interface CliUninstallResult {
 export interface GuidancePreview {
   guidancePath: string;
   state: GuidanceState;
+  /** 要写进去的那一段规则（带首尾标记） */
+  block: string;
   current: string;
   next: string;
 }
 
-/** 启动时自动更新的结果，对齐 Rust `commands::mcp::ClientAutoUpdateReport` */
+/** 规则过期、等用户确认更新的一个实例，对齐 Rust `guidance::GuidanceOutdated` */
+export interface GuidanceOutdated {
+  kind: CliKind;
+  /** 确认后拿它调 applyGuidance */
+  configPath: string;
+  guidancePath: string;
+  isGlobal: boolean;
+  instanceNumber: number | null;
+}
+
+/** 启动时检查的结果，对齐 Rust `commands::mcp::ClientAutoUpdateReport` */
 export interface ClientAutoUpdateReport {
-  guidance: {
-    kind: CliKind;
-    guidancePath: string;
-    isGlobal: boolean;
-    instanceNumber: number | null;
-  }[];
+  /** 规则过期的已接入实例（空 = 不弹窗） */
+  outdated: GuidanceOutdated[];
+  /** 当前规则签名：「稍后」时记下，没变就不再弹 */
+  signature: string;
+  /** 已静默修正 kb-mcp 路径的配置文件 */
   commands: {
     /** claude_code / codex / claude_desktop / cursor */
     client: string;
