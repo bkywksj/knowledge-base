@@ -91,6 +91,23 @@ pub async fn encrypt_folder(
         .map_err(|e| e.to_string())
 }
 
+/// 还有多少篇隐藏笔记是明文、可以加密（隐藏页「全部加密」按钮用）
+#[tauri::command(async)]
+pub fn count_plain_hidden_notes(state: State<'_, AppState>) -> Result<usize, String> {
+    state
+        .db
+        .list_plain_hidden_note_ids()
+        .map(|ids| ids.len())
+        .map_err(|e| e.to_string())
+}
+
+/// 把还是明文的隐藏笔记全部加密。需保险库已解锁
+#[tauri::command(async)]
+pub fn encrypt_hidden_notes(state: State<'_, AppState>) -> Result<FolderEncryptResult, String> {
+    FolderEncryptService::encrypt_hidden(&state.db, &state.vault, &state.data_dir)
+        .map_err(|e| e.to_string())
+}
+
 /// 取消文件夹加密：清标记 + 子树里的加密笔记还原成普通笔记
 #[tauri::command]
 pub async fn decrypt_folder(

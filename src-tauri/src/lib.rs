@@ -1496,6 +1496,8 @@ pub fn run() {
             // v74 加密文件夹
             commands::vault::encrypt_folder,
             commands::vault::decrypt_folder,
+            commands::vault::count_plain_hidden_notes,
+            commands::vault::encrypt_hidden_notes,
             // T-013 自定义数据目录
             commands::data_dir::get_data_dir_info,
             commands::data_dir::set_pending_data_dir,

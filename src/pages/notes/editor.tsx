@@ -1723,7 +1723,7 @@ function DesktopNoteEditorPage() {
     try {
       await noteApi.setHidden(noteId, next);
       setNote((prev) => (prev ? { ...prev, is_hidden: next } : prev));
-      message.success(next ? "已隐藏（主界面不可见）" : "已取消隐藏");
+      message.success(next ? "已隐藏（主界面不可见，内容未加密）" : "已取消隐藏");
     } catch (e) {
       message.error(String(e));
     }

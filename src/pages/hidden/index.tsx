@@ -14,11 +14,13 @@ import {
   EyeOff,
   Folder as FolderIcon,
   ExternalLink,
+  Lock,
   Search,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { folderApi, hiddenApi, noteApi, trashApi } from "@/lib/api";
+import { useEncryptHidden } from "@/components/vault/useEncryptHidden";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { relativeTime } from "@/lib/utils";
 import { shouldKeepNativeContextMenu } from "@/lib/contextMenuGuard";
@@ -108,6 +110,9 @@ function DesktopHiddenPage() {
     [parsed.opts],
   );
 
+  const reloadFirstPage = useCallback(() => void loadList(1, pageSize), [loadList, pageSize]);
+  const enc = useEncryptHidden(reloadFirstPage);
+
   // 启动 + URL 变化时重拉到第 1 页
   useEffect(() => {
     void loadList(1, pageSize);
@@ -136,6 +141,7 @@ function DesktopHiddenPage() {
     try {
       await noteApi.setHidden(id, false);
       message.success("已取消隐藏");
+      void enc.refreshCount();
       setData((prev) => ({
         ...prev,
         items: prev.items.filter((n) => n.id !== id),
@@ -159,6 +165,7 @@ function DesktopHiddenPage() {
         try {
           await trashApi.softDelete(id);
           message.success("已移到回收站");
+          void enc.refreshCount();
           // 本地从列表移除（不重拉，避免分页跳动）
           setData((prev) => ({
             ...prev,
@@ -248,7 +255,12 @@ function DesktopHiddenPage() {
 
       <div className="kb-hidden-note">
         <ShieldAlert size={13} />
-        隐藏是弱保护：主界面 / 搜索 / 反链 / 图谱 / AI 问答都不显示，但数据库里仍是明文；需要强保护请到笔记编辑器右上角点锁图标启用加密。
+        <span>隐藏不等于加密：主界面、搜索、图谱和 AI 里都不显示，但没加密的笔记在文件里仍是明文。</span>
+        {enc.plainCount > 0 && (
+          <Button size="small" icon={<Lock size={13} />} onClick={() => void enc.encryptAll()}>
+            全部加密（{enc.plainCount} 篇未加密）
+          </Button>
+        )}
       </div>
 
       {data.total > 0 || loading ? (
@@ -276,13 +288,13 @@ function DesktopHiddenPage() {
                   }}
                 >
                   <span className="kb-sr-ico">
-                    <EyeOff size={15} />
+                    {n.is_encrypted ? <Lock size={15} /> : <EyeOff size={15} />}
                   </span>
                   <div className="kb-sr-main">
                     <div className="kb-sr-title">{n.title || "(无标题)"}</div>
                     <div className="kb-sr-snippet is-one">
                       <FolderIcon size={11} style={{ display: "inline-block", verticalAlign: -1, marginRight: 3 }} />
-                      {folderName} · {n.word_count} 字
+                      {folderName} · {n.is_encrypted ? "已加密" : `${n.word_count} 字`}
                     </div>
                   </div>
                   <span className="kb-sr-time" title={n.updated_at.slice(0, 16)}>
@@ -357,6 +369,7 @@ function DesktopHiddenPage() {
         items={menuItems}
         onClose={ctx.close}
       />
+      {enc.modal}
     </div>
   );
 }

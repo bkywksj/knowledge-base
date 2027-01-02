@@ -667,6 +667,10 @@ export const vaultApi = {
   /** 取消文件夹加密：里面的笔记还原成普通笔记。需保险库已解锁 */
   decryptFolder: (id: number) =>
     invoke<FolderEncryptResult>("decrypt_folder", { id }),
+  /** 还有多少篇隐藏笔记是明文、可以加密（白板不算） */
+  countPlainHidden: () => invoke<number>("count_plain_hidden_notes"),
+  /** 把还是明文的隐藏笔记全部加密。需保险库已解锁 */
+  encryptHidden: () => invoke<FolderEncryptResult>("encrypt_hidden_notes"),
 };
 
 /** 文件夹 API */

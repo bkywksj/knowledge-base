@@ -56,6 +56,17 @@ impl FolderEncryptService {
         r
     }
 
+    /// 把隐藏笔记里还是明文的全部加密（隐藏本身不加密，见 `services::hidden_pin`）
+    pub fn encrypt_hidden(
+        db: &Database,
+        vault: &RwLock<VaultState>,
+        data_dir: &Path,
+    ) -> Result<FolderEncryptResult, AppError> {
+        Self::require_unlocked(db, vault)?;
+        let ids = db.list_plain_hidden_note_ids()?;
+        Ok(Self::encrypt_many(db, vault, data_dir, &ids))
+    }
+
     /// 加密文件夹：打标记 + 把子树里现有的明文笔记全部加密
     pub fn encrypt_folder(
         db: &Database,
@@ -255,6 +266,28 @@ mod tests {
         db.set_folder_encrypted(sub, true).unwrap();
         FolderEncryptService::decrypt_folder(&db, &vault, dir.path(), sub).unwrap();
         assert!(is_enc(&db, n), "父文件夹仍加密，子文件夹取消标记不应解密");
+    }
+
+    #[test]
+    fn encrypt_hidden_only_touches_hidden_plain_text_notes() {
+        let (db, vault, dir) = setup();
+        let hidden = note(&db, None, "藏起来的");
+        let visible = note(&db, None, "看得见的");
+        let board = note(&db, None, "{}");
+        db.set_note_hidden(hidden, true).unwrap();
+        db.set_note_hidden(board, true).unwrap();
+        db.conn_lock()
+            .unwrap()
+            .execute("UPDATE notes SET note_type = 'whiteboard' WHERE id = ?1", [board])
+            .unwrap();
+
+        let r = FolderEncryptService::encrypt_hidden(&db, &vault, dir.path()).unwrap();
+        assert_eq!((r.done, r.failed), (1, 0));
+        assert!(is_enc(&db, hidden) && !is_enc(&db, visible) && !is_enc(&db, board));
+        assert!(db.list_plain_hidden_note_ids().unwrap().is_empty());
+
+        VaultService::lock(&vault).unwrap();
+        assert!(FolderEncryptService::encrypt_hidden(&db, &vault, dir.path()).is_err());
     }
 
     /// 加密后整个库文件（含 WAL）里都不该再搜到原文：正文、历史版本、全文索引

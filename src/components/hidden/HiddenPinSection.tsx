@@ -77,8 +77,8 @@ export function HiddenPinSection() {
             )}
           </Space>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            设置 PIN 后，点左下角「隐藏笔记」需先输入 PIN 才能进入。这是 UX
-            门禁不是加密，数据库里仍是明文；如需真加密请用编辑器右上角的「加密保险库」。
+            设置 PIN 后，进入「隐藏笔记」需先输入 PIN。PIN 只挡入口，不加密内容，文件里仍是明文；
+            要加密请在隐藏笔记页点「全部加密」，或在笔记里点「加密此笔记」。
           </Text>
         </div>
         <Space>
@@ -194,6 +194,13 @@ function SetPinModal({ isChange, onClose, onDone }: SetPinModalProps) {
       destroyOnHidden
       mask={{ closable: false }}
     >
+      <Alert
+        type="warning"
+        showIcon
+        className="mb-4"
+        message="PIN 不会加密笔记"
+        description="它只挡住「隐藏笔记」的入口，笔记在电脑文件里仍是明文。要防别人拿到文件，请用「加密」（需另设主密码）。"
+      />
       <Form form={form} layout="vertical" preserve={false}>
         {isChange && (
           <Form.Item

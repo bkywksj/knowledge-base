@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Eye, EyeOff, FileText, Trash2 } from "lucide-react";
+import { Eye, EyeOff, FileText, Lock, Trash2 } from "lucide-react";
 import { Modal, message } from "antd";
 import { folderApi, hiddenApi, hiddenPinApi, noteApi, trashApi } from "@/lib/api";
 import { setNoteSequence } from "@/lib/noteSequence";
@@ -10,6 +10,7 @@ import { relativeTime } from "@/lib/utils";
 import { useLongPress } from "@/hooks/useLongPress";
 import { HiddenPinUnlockModal } from "@/components/hidden/HiddenPinUnlockModal";
 import { HiddenPinSection } from "@/components/hidden/HiddenPinSection";
+import { useEncryptHidden } from "@/components/vault/useEncryptHidden";
 import { ActionSheet, type ActionSheetItem } from "@/components/mobile/ActionSheet";
 import { MGroup, MNavBar, MSectionHeader } from "@/components/mobile/primitives";
 
@@ -82,6 +83,9 @@ export function MobileHidden() {
       .catch(() => {});
   }, [gate, load]);
 
+  const reloadFirstPage = useCallback(() => void load(1), [load]);
+  const enc = useEncryptHidden(reloadFirstPage, gate === "open");
+
   const folderName = useMemo(() => {
     const map = new Map<number, string>();
     const walk = (list: Folder[]) => {
@@ -98,6 +102,7 @@ export function MobileHidden() {
     try {
       await noteApi.setHidden(n.id, false);
       message.success("已取消隐藏");
+      void enc.refreshCount();
       setItems((prev) => prev.filter((x) => x.id !== n.id));
       setTotal((t) => Math.max(0, t - 1));
       useAppStore.getState().bumpNotesRefresh();
@@ -118,6 +123,7 @@ export function MobileHidden() {
         try {
           await trashApi.softDelete(n.id);
           message.success("已移到回收站");
+          void enc.refreshCount();
           setItems((prev) => prev.filter((x) => x.id !== n.id));
           setTotal((t) => Math.max(0, t - 1));
         } catch (e) {
@@ -141,7 +147,14 @@ export function MobileHidden() {
 
       {gate === "open" && (
         <>
-          <div className="m-gutter m-t-cap mt-1">隐藏的笔记不出现在笔记列表、搜索和 AI 检索里</div>
+          <div className="m-gutter m-t-cap mt-1">隐藏的笔记不出现在笔记列表、搜索和 AI 检索里。隐藏不等于加密，没加密的笔记在文件里仍是明文</div>
+          {enc.plainCount > 0 && (
+            <div className="m-gutter mt-3">
+              <button type="button" className="m-btn w-full" style={{ background: "var(--m-well)", color: "var(--m-ink)" }} onClick={() => void enc.encryptAll()}>
+                全部加密（{enc.plainCount} 篇未加密）
+              </button>
+            </div>
+          )}
           <div className="m-gutter mt-4">
             {loading && items.length === 0 ? (
               <div className="m-t-meta py-10 text-center">加载中…</div>
@@ -193,6 +206,7 @@ export function MobileHidden() {
         onSuccess={() => setGate("open")}
         onCancel={() => navigate(-1)}
       />
+      {enc.modal}
       <ActionSheet open={!!sheetNote} title={sheetNote?.title || "未命名笔记"} items={sheetItems} onClose={() => setSheetNote(null)} />
     </div>
   );
@@ -218,7 +232,7 @@ function HiddenRow({
     <div className="relative flex min-h-[60px] items-center gap-3 pr-1 pl-4">
       {divider && <span className="pointer-events-none absolute top-0 right-0 left-[52px] h-[0.5px]" style={{ background: "var(--m-hair)" }} />}
       <span className="flex w-6 shrink-0 justify-center" style={{ color: "var(--m-ink3)" }}>
-        <EyeOff size={20} />
+        {note.is_encrypted ? <Lock size={20} /> : <EyeOff size={20} />}
       </span>
       <div {...lp} role="button" tabIndex={0} className="min-w-0 flex-1 cursor-pointer select-none self-stretch py-3" style={{ WebkitTouchCallout: "none" }}>
         <div className="truncate text-[15px] font-medium" style={{ color: "var(--m-ink)" }}>
