@@ -40,6 +40,7 @@ import { Modal, message } from "antd";
 import { writeText as writeClipboardText } from "@tauri-apps/plugin-clipboard-manager";
 import { aiChatApi, attachmentApi, folderApi, imageApi, linkApi, noteApi, tagApi, trashApi, vaultApi, videoApi } from "@/lib/api";
 import { useVaultGate } from "@/components/vault/useVaultGate";
+import { ENCRYPT_SCOPE_NOTICE } from "@/components/vault/encryptNotice";
 import { useAppStore } from "@/store";
 import type { Folder, Note, Tag } from "@/types";
 import { useKeyboardInset } from "@/hooks/useKeyboardInset";
@@ -356,7 +357,7 @@ export function MobileNoteEditor() {
       title: wasEncrypted ? "取消加密？" : "加密这篇笔记？",
       content: wasEncrypted
         ? "正文将还原成普通笔记，可被搜索和 AI 读取。"
-        : "加密后正文和图片只有输入主密码才能看，不参与搜索和 AI；标题仍可见。",
+        : ENCRYPT_SCOPE_NOTICE,
       okText: wasEncrypted ? "取消加密" : "加密",
       cancelText: "取消",
       centered: true,

@@ -44,6 +44,7 @@ import {
   editorDomToSelfContainedHtml,
 } from "@/lib/printNote";
 import { VaultModal } from "@/components/vault/VaultModal";
+import { ENCRYPT_SCOPE_NOTICE } from "@/components/vault/encryptNotice";
 import { SaveAsTemplateModal } from "@/components/SaveAsTemplateModal";
 import { useVaultGate } from "@/components/vault/useVaultGate";
 import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
@@ -1763,7 +1764,23 @@ function DesktopNoteEditorPage() {
       message.info("请先解锁保险库，然后再点加密");
       return;
     }
-    // unlocked
+    // unlocked：加密会删掉历史版本，先确认；取消加密不丢东西，直接做
+    if (!note.is_encrypted) {
+      modal.confirm({
+        title: "加密这篇笔记？",
+        content: ENCRYPT_SCOPE_NOTICE,
+        okText: "加密",
+        cancelText: "取消",
+        centered: true,
+        onOk: () => applyEncryptToggle(),
+      });
+      return;
+    }
+    await applyEncryptToggle();
+  }
+
+  async function applyEncryptToggle() {
+    if (!note) return;
     try {
       if (note.is_encrypted) {
         await vaultApi.disableEncrypt(noteId);

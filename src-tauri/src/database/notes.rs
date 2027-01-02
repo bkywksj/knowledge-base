@@ -305,6 +305,8 @@ impl Database {
                     id
                 ],
             )?;
+            // 本地原来可能是明文笔记：加密前的历史版本不能留
+            conn.execute("DELETE FROM note_snapshots WHERE note_id = ?1", params![id])?;
             Ok(id)
         } else {
             conn.execute(

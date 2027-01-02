@@ -3,6 +3,7 @@ import { message, Modal } from "antd";
 import { vaultApi } from "@/lib/api";
 import { useAppStore } from "@/store";
 import type { Folder } from "@/types";
+import { ENCRYPT_SCOPE_NOTICE } from "./encryptNotice";
 import { useVaultGate } from "./useVaultGate";
 
 /**
@@ -30,7 +31,7 @@ export function useFolderEncrypt() {
       Modal.confirm({
         title: encrypting ? `加密「${folder.name}」？` : `取消「${folder.name}」的加密？`,
         content: encrypting
-          ? "里面（含子文件夹）的笔记会全部加密，之后新建或移进来的笔记也自动加密。加密后正文和图片要输入主密码才能看，不参与搜索和 AI；标题仍可见。主密码忘了就无法找回。"
+          ? `里面（含子文件夹）的笔记会全部加密，之后新建或移进来的笔记也自动加密。${ENCRYPT_SCOPE_NOTICE}`
           : "里面的笔记会全部还原成普通笔记，可被搜索和 AI 读取。",
         okText: encrypting ? "加密" : "取消加密",
         cancelText: "取消",

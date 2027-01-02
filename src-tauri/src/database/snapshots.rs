@@ -7,14 +7,59 @@
 //! 这一层只管存取，**不含任何"该不该存"的策略**（节流 / 去重 / 配额都在
 //! `services::snapshot` 里），保持 DAO 单一职责。
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::AppError;
 use crate::models::{NoteSnapshot, NoteSnapshotMeta, SnapshotNoteUsage, SnapshotUsage};
 
 use super::Database;
 
+/// 抹掉笔记加密后库文件里残留的旧明文。
+///
+/// 删行 / 改行腾出来的空间由 `secure_delete` 清零（见 `Database::init`），但还有两处要主动处理：
+/// - 全文索引：FTS5 删词只记一笔「已删」，原词留在旧索引段里，`optimize` 合并后才真正消失
+/// - WAL：旧页面还躺在 `-wal` 文件里，做一次 TRUNCATE 检查点清空
+///
+/// 别的连接（MCP）正在读时检查点可能没做完，不算错：之后的检查点会继续。
+fn scrub_residue(conn: &Connection) -> Result<(), AppError> {
+    conn.execute("INSERT INTO notes_fts(notes_fts) VALUES('optimize')", [])?;
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy != 0 {
+        log::info!("[snapshot] 库正被其他连接使用，WAL 里的旧内容留待下次检查点清理");
+    }
+    Ok(())
+}
+
+/// 打开库时补清：加密笔记不该有历史版本（都是加密前的明文），老版本加密时没删。
+///
+/// 平时一条都没有，只是一次空删除。失败只记日志，不挡启动，下次打开再试。
+pub(super) fn purge_encrypted_note_snapshots(conn: &Connection) {
+    let purged = conn
+        .execute(
+            "DELETE FROM note_snapshots
+             WHERE note_id IN (SELECT id FROM notes WHERE is_encrypted = 1)",
+            [],
+        )
+        .map_err(AppError::from)
+        .and_then(|n| {
+            if n > 0 {
+                scrub_residue(conn)?;
+            }
+            Ok(n)
+        });
+    match purged {
+        Ok(0) => {}
+        Ok(n) => log::info!("[snapshot] 已清除加密笔记残留的 {} 条明文历史版本", n),
+        Err(e) => log::warn!("[snapshot] 清除加密笔记的明文历史版本失败: {}", e),
+    }
+}
+
 impl Database {
+    /// 加密完成后调一次（批量加密时整批只调一次，全文索引合并在大库上不便宜）
+    pub fn scrub_plaintext_residue(&self) -> Result<(), AppError> {
+        scrub_residue(&*self.conn_lock()?)
+    }
+
     /// 存一条快照，返回新行 id。调用方负责判断"该不该存"。
     /// `target_path`：None = 笔记正文本身；Some(相对路径) = 笔记里内嵌的那块白板。
     pub fn insert_note_snapshot(

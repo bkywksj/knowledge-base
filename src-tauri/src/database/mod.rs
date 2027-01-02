@@ -211,6 +211,8 @@ impl Database {
         conn.pragma_update(None, "mmap_size", 33_554_432_i64)?;
         // 排序/临时表走内存，避免磁盘 I/O
         conn.pragma_update(None, "temp_store", "MEMORY")?;
+        // 删掉 / 改掉的内容在文件里清零，否则笔记加密后旧明文还留在空闲页里
+        conn.pragma_update(None, "secure_delete", "ON")?;
         // 并发锁等待 5 秒再报 SQLITE_BUSY，避免瞬时冲突立即失败
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
 
@@ -219,6 +221,7 @@ impl Database {
 
         // 执行 Schema 迁移
         schema::migrate(&conn)?;
+        snapshots::purge_encrypted_note_snapshots(&conn);
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -310,6 +313,7 @@ impl Database {
         new_conn.pragma_update(None, "cache_size", -64000)?;
         new_conn.pragma_update(None, "mmap_size", 33_554_432_i64)?;
         new_conn.pragma_update(None, "temp_store", "MEMORY")?;
+        new_conn.pragma_update(None, "secure_delete", "ON")?;
         new_conn.busy_timeout(std::time::Duration::from_secs(5))?;
 
         // 把导入进来的老库升到当前 schema（幂等；同版本 = no-op）
@@ -323,6 +327,8 @@ impl Database {
                 after
             );
         }
+
+        snapshots::purge_encrypted_note_snapshots(&new_conn);
 
         *guard = new_conn;
         if let Ok(mut p) = self.path.lock() {

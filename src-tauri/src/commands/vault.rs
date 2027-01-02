@@ -58,8 +58,9 @@ pub fn vault_lock(state: State<'_, AppState>) -> Result<(), String> {
 
 // ─── 笔记加密 ─────────────────────────────────
 
-/// 把一篇笔记切换到加密态：读明文 content → vault 加密 → 写 blob + 占位
-#[tauri::command]
+/// 把一篇笔记切换到加密态：读明文 content → vault 加密 → 写 blob + 占位。
+/// 还要合并全文索引清掉旧明文，大库上可能要几百毫秒，故不占主线程
+#[tauri::command(async)]
 pub fn encrypt_note(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     NoteService::encrypt_note(&state.db, &state.vault, &state.data_dir, id)
         .map_err(|e| e.to_string())

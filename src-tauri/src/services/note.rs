@@ -277,7 +277,27 @@ impl NoteService {
     ///
     /// 要求 vault 已解锁。调用前自行检查 `VaultService::status`。
     /// 图片迁移是 best-effort：迁移失败会回滚 DB（取消加密），保证 DB 与磁盘一致。
+    /// 加密前的历史版本是明文，一并删除，并抹掉库文件里残留的旧内容。
     pub fn encrypt_note(
+        db: &Database,
+        vault: &std::sync::RwLock<crate::services::vault::VaultState>,
+        app_data_dir: &std::path::Path,
+        id: i64,
+    ) -> Result<(), AppError> {
+        Self::encrypt_note_without_scrub(db, vault, app_data_dir, id)?;
+        Self::scrub_after_encrypt(db);
+        Ok(())
+    }
+
+    /// 抹掉库文件里残留的明文。笔记此时已加密成功，这步失败只记日志
+    pub fn scrub_after_encrypt(db: &Database) {
+        if let Err(e) = db.scrub_plaintext_residue() {
+            log::warn!("[vault] 清理加密前的明文残留失败：{}", e);
+        }
+    }
+
+    /// 同 [`Self::encrypt_note`]，但不做残留清理；批量加密用，整批结束后调一次 [`Self::scrub_after_encrypt`]
+    pub fn encrypt_note_without_scrub(
         db: &Database,
         vault: &std::sync::RwLock<crate::services::vault::VaultState>,
         app_data_dir: &std::path::Path,
@@ -307,6 +327,10 @@ impl NoteService {
             log::error!("笔记 {} 图片加密迁移失败，回滚 DB 加密：{}", id, e);
             db.disable_note_encryption(id, &note.content)?;
             return Err(AppError::Custom(format!("图片加密迁移失败：{}", e)));
+        }
+        // 放在图片迁移之后：上面失败回滚时历史版本还在。这里失败的话，下次打开库会补清
+        if let Err(e) = db.delete_note_snapshots(id) {
+            log::warn!("笔记 {} 加密后删除历史版本失败：{}", id, e);
         }
         Ok(())
     }
