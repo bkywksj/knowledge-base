@@ -7,7 +7,7 @@
 //! ffmpeg 来源（首个可用即用）：
 //! 1. 本应用按需下载的 `{app_local_data}/tools/ffmpeg/ffmpeg.exe`
 //! 2. 系统 PATH 里的 `ffmpeg`（开发者 / 自己装过的用户）
-//! 3. 都没有 → 从 R2 下载 LGPL 版 ffmpeg（zip，校验 SHA-256 后解出 ffmpeg.exe）
+//! 3. 都没有 → 从加速地址（失败退回 R2）下载 LGPL 版 ffmpeg（zip，校验 SHA-256 后解出 ffmpeg.exe）
 //!
 //! 不打进安装包：只有遇到 HEVC 的用户才需要它，安装包体积不变。
 //!
@@ -21,9 +21,12 @@ use std::process::{Command, Stdio};
 
 use crate::error::AppError;
 
-/// 按需下载的 ffmpeg 包（R2 公开桶，与安装包同源）。换包时同步改 SHA-256。
-pub const FFMPEG_ZIP_URL: &str =
-    "https://pub-9d9e6c0cb6934fb0a0c505e3c64f39b2.r2.dev/knowledge-base/tools/ffmpeg-win64-lgpl-v1.zip";
+/// 按需下载的 ffmpeg 包，依次尝试：国内加速地址（缓存 R2，路径相同）→ 直连 R2。
+/// 🔴 换包要用新文件名（加速服务器按片缓存，覆盖同名文件会下载失败），并同步改 SHA-256。
+pub const FFMPEG_ZIP_URLS: [&str; 2] = [
+    "https://dl.ruoyi.plus/knowledge-base/tools/ffmpeg-win64-lgpl-v1.zip",
+    "https://pub-9d9e6c0cb6934fb0a0c505e3c64f39b2.r2.dev/knowledge-base/tools/ffmpeg-win64-lgpl-v1.zip",
+];
 /// 上面 zip 的 SHA-256（小写 hex）。下载后不匹配直接丢弃，防止被替换 / 下载不完整。
 /// 包内容：BtbN/FFmpeg-Builds `ffmpeg-master-latest-win64-lgpl`（2026-12-04 构建）的 ffmpeg.exe +
 /// LICENSE.txt + README.txt，约 56MB（解压后 ffmpeg.exe 约 133MB）
@@ -144,22 +147,24 @@ pub async fn ensure_ffmpeg(
         .ok_or_else(|| AppError::Custom("转换组件已下载，但无法运行（可能被安全软件拦截）".into()))
 }
 
-async fn download_ffmpeg(
-    tools: &Path,
+/// 从单个地址下载 ffmpeg 包到 `zip_path` 并校验 SHA-256；不匹配就删掉并报错
+async fn download_zip(
+    url: &str,
+    zip_path: &Path,
     on_progress: &(dyn Fn(Stage, u8) + Send + Sync),
 ) -> Result<(), AppError> {
     use futures::StreamExt;
     use sha2::{Digest, Sha256};
 
-    std::fs::create_dir_all(tools)?;
-    let zip_path = tools.join("ffmpeg.zip.part");
-
+    // 连不上或半路卡死要尽快报错，好换下一个地址
     let client = crate::services::http_client::with_system_proxy(reqwest::Client::builder())
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(60))
         .timeout(std::time::Duration::from_secs(1800))
         .build()
         .map_err(|e| AppError::Custom(format!("创建 HTTP 客户端失败: {e}")))?;
     let resp = client
-        .get(FFMPEG_ZIP_URL)
+        .get(url)
         .header("User-Agent", "knowledge-base")
         .send()
         .await
@@ -172,7 +177,7 @@ async fn download_ffmpeg(
     }
     let total = resp.content_length().unwrap_or(0);
 
-    let mut file = std::fs::File::create(&zip_path)?;
+    let mut file = std::fs::File::create(zip_path)?;
     let mut hasher = Sha256::new();
     let mut downloaded: u64 = 0;
     let mut last_percent: u8 = 0;
@@ -200,11 +205,31 @@ async fn download_ffmpeg(
         .map(|b| format!("{b:02x}"))
         .collect();
     if !digest.eq_ignore_ascii_case(FFMPEG_ZIP_SHA256) {
-        let _ = std::fs::remove_file(&zip_path);
+        let _ = std::fs::remove_file(zip_path);
         return Err(AppError::Custom(
             "视频转换组件校验失败（下载不完整或被篡改），请重试".into(),
         ));
     }
+    Ok(())
+}
+
+/// 依次从 [`FFMPEG_ZIP_URLS`] 下载，前一个失败就换下一个，再解出 ffmpeg.exe
+async fn download_ffmpeg(
+    tools: &Path,
+    on_progress: &(dyn Fn(Stage, u8) + Send + Sync),
+) -> Result<(), AppError> {
+    std::fs::create_dir_all(tools)?;
+    let zip_path = tools.join("ffmpeg.zip.part");
+
+    let mut result = Ok(());
+    for url in FFMPEG_ZIP_URLS {
+        result = download_zip(url, &zip_path, on_progress).await;
+        match &result {
+            Ok(()) => break,
+            Err(e) => log::warn!("从 {url} 下载 ffmpeg 失败: {e}"),
+        }
+    }
+    result?;
 
     // 解出 ffmpeg.exe（zip 里可能带一层目录，按文件名匹配）
     let target = bundled_exe(tools);
@@ -423,6 +448,25 @@ mod tests {
         assert_eq!(target_bitrate(&p, Some(1.0)), 12_800_000);
         assert_eq!(target_bitrate(&p, Some(100.0)), 1_500_000);
         assert_eq!(target_bitrate(&p, None), 6_000_000);
+    }
+
+    /// 真下载约 56MB，平时跳过；换包或改下载地址后手动跑：
+    /// `cargo test --lib 两个地址都能下载并通过校验 -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "要联网下载约 56MB"]
+    async fn 两个地址都能下载并通过校验() {
+        let dir = std::env::temp_dir().join("kb_ffmpeg_download_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for url in FFMPEG_ZIP_URLS {
+            let start = std::time::Instant::now();
+            download_zip(url, &dir.join("one.zip"), &|_, _| {}).await.unwrap();
+            println!("{url} {:?}", start.elapsed());
+        }
+        // 完整流程：下载 + 解出可执行文件
+        download_ffmpeg(&dir, &|_, _| {}).await.unwrap();
+        assert!(bundled_exe(&dir).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
