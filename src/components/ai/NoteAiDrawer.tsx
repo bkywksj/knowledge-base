@@ -4,10 +4,10 @@ import { Drawer, Button, Input, message, Tooltip, Empty, theme as antdTheme } fr
 import { MarkdownContent as Markdown } from "@/components/ai/MarkdownContent";
 import { NoteImageRefs } from "@/components/ai/NoteImageRefs";
 import { Send, StopCircle, ExternalLink, Bot, RefreshCw, Quote, X } from "lucide-react";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { aiChatApi } from "@/lib/api";
 import { stripPseudoToolCalls } from "@/lib/aiFilter";
 import { compactTurnText } from "@/components/ai/turnModel";
+import { beginAiTurn, endAiTurn, ensureAiLiveListeners, onAiTurnEnd, useAiTurn } from "@/store/aiLive";
 import type { AiConversation, AiMessage } from "@/types";
 
 const { TextArea } = Input;
@@ -29,9 +29,9 @@ interface NoteAiDrawerProps {
 /**
  * 编辑器右侧的迷你 AI 聊天抽屉（方案 A）。
  *
- * - 复用 backend 的 send_ai_message + ai:token/done/error 流式事件
+ * - 复用 backend 的 send_ai_message；生成进度存在全局 store/aiLive，
+ *   关掉抽屉、切走再回来、跳到 AI 页都能接着看
  * - 每篇笔记懒建伴生对话（companion_conversation_id），保证笔记 ↔ 对话 1:1
- * - 切换笔记 / 关闭抽屉时取消未完成的流式请求，避免请求泄漏
  * - 顶部「在 AI 页打开」按钮 → 跳到完整 AI 页继续聊（带 activeConvId state）
  */
 export function NoteAiDrawer({
@@ -45,17 +45,13 @@ export function NoteAiDrawer({
   const [conv, setConv] = useState<AiConversation | null>(null);
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [input, setInput] = useState("");
-  const [streaming, setStreaming] = useState(false);
-  const [streamingText, setStreamingText] = useState("");
+  const live = useAiTurn(conv?.id);
+  const streaming = live !== null;
+  const streamingText = live?.rounds.map((r) => r.text).join("") ?? "";
   const [loading, setLoading] = useState(false);
-  // streaming 的同步镜像：setStreaming 是异步的，狂点发送 / 连按 Enter 时旧闭包仍读到
-  // streaming=false 会重复发送同一句话。sendingRef 在 handleSend 里同步置位，用它做「渲染前」
-  // 的再入锁；done/error 把 streaming 复位后由下面的 useEffect 同步回落。
-  const sendingRef = useRef(false);
   // 当前挂载的"选段引用"：发送下一条消息时会拼到消息开头作为上下文，发完清掉
   const [pendingContext, setPendingContext] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const unlistenRefs = useRef<UnlistenFn[]>([]);
 
   // 抽屉打开 + 切换 noteId 时拉伴生对话
   useEffect(() => {
@@ -88,72 +84,32 @@ export function NoteAiDrawer({
     }
   }, [open, pendingSelection]);
 
-  // 流式事件订阅：抽屉只要 open 就挂着 listener，关闭时清掉
+  // 一轮结束：换上已落库的消息，返回后 store 随即撤掉流式气泡
+  const convId = conv?.id;
   useEffect(() => {
-    if (!open) return;
+    if (!open || convId == null) return;
     let mounted = true;
-    (async () => {
-      const tokenUn = await listen<{ conversationId: number; content: string }>(
-        "ai:token",
-        (e) => {
-          if (!mounted) return;
-          if (conv && e.payload.conversationId === conv.id) {
-            setStreamingText((prev) => prev + e.payload.content);
-          }
-        },
-      );
-      const doneUn = await listen<number>("ai:done", async (e) => {
-        if (!mounted) return;
-        if (conv && e.payload === conv.id) {
-          // 流式结束：拉最新消息列表覆盖 streamingText
-          const msgs = await aiChatApi.listMessages(conv.id).catch(() => []);
-          if (mounted) {
-            setMessages(msgs);
-            setStreamingText("");
-            setStreaming(false);
-          }
-        }
-      });
-      const errorUn = await listen<{ conversationId: number; error: string }>(
-        "ai:error",
-        (e) => {
-          if (!mounted) return;
-          if (conv && e.payload.conversationId === conv.id) {
-            message.error(`AI 出错: ${e.payload.error}`);
-            setStreamingText("");
-            setStreaming(false);
-          }
-        },
-      );
-      if (!mounted) {
-        tokenUn();
-        doneUn();
-        errorUn();
-        return;
-      }
-      unlistenRefs.current.push(tokenUn, doneUn, errorUn);
-    })();
+    const off = onAiTurnEnd(async (cid) => {
+      if (cid !== convId) return;
+      const msgs = await aiChatApi.listMessages(cid).catch(() => null);
+      if (mounted && msgs) setMessages(msgs);
+    });
     return () => {
       mounted = false;
-      unlistenRefs.current.forEach((fn) => fn());
-      unlistenRefs.current = [];
+      off();
     };
-  }, [open, conv?.id]);
+  }, [open, convId]);
 
   // 自动滚到底部
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streamingText]);
 
-  // streaming 复位后把同步锁一并回落（done/error 事件里只改了 state）
-  useEffect(() => {
-    sendingRef.current = streaming;
-  }, [streaming]);
-
   const handleSend = useCallback(async () => {
-    // sendingRef 是 streaming 的同步镜像，挡住「按钮还没翻成停止」时的重复发送
-    if (!conv || !input.trim() || sendingRef.current) return;
-    sendingRef.current = true;
+    if (!conv || !input.trim()) return;
+    // 同步加锁，挡住「按钮还没翻成停止」时的重复发送；已在生成时返回 null
+    const turn = beginAiTurn(conv.id);
+    if (!turn) return;
     const userQuestion = input.trim();
     // 有挂载的选段就拼到问题前面作为引用块，让 AI 能看到具体讨论对象
     const finalText = pendingContext
@@ -161,8 +117,6 @@ export function NoteAiDrawer({
       : userQuestion;
     setInput("");
     setPendingContext(null);
-    setStreaming(true);
-    setStreamingText("");
     // 乐观先把 user 消息显示出来；done 事件会重新拉一次列表覆盖
     setMessages((prev) => [
       ...prev,
@@ -177,21 +131,23 @@ export function NoteAiDrawer({
       },
     ]);
     try {
+      await ensureAiLiveListeners();
       // 抽屉默认不启 RAG / Skills（附加笔记已是当前笔记，足够上下文了）
       await aiChatApi.sendMessage(conv.id, finalText, false, false);
+      // 正常由 ai:done 收尾；万一没收到，这里兜底
+      void endAiTurn(conv.id, turn);
     } catch (e) {
-      setStreaming(false);
-      sendingRef.current = false;
+      await endAiTurn(conv.id, turn);
       message.error(`发送失败: ${e}`);
     }
-  }, [conv, input, streaming, pendingContext]);
+  }, [conv, input, pendingContext]);
 
   const handleCancel = useCallback(async () => {
     if (!conv) return;
     try {
       await aiChatApi.cancelGeneration(conv.id);
     } catch {
-      // 忽略：UI 状态会被 ai:done / ai:error 重置
+      // 忽略：生成结束后 UI 状态会自动复位
     }
   }, [conv]);
 

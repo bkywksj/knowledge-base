@@ -37,6 +37,7 @@ import {
   FileText,
   Pin,
   PinOff,
+  Loader2,
 } from "lucide-react";
 import { CloseCircleFilled } from "@ant-design/icons";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -62,22 +63,22 @@ import type {
   MessageAttachment,
   Note,
   PromptTemplate,
-  SkillCall,
 } from "@/types";
 import { AttachmentChip } from "@/components/ai/AttachmentChip";
 import { TurnCard } from "@/components/ai/TurnCard";
 import { AskNav } from "@/components/ai/AskNav";
+import { turnFromLive, turnFromMessage, type TurnView } from "@/components/ai/turnModel";
 import {
-  liveAppendReasoning,
-  liveAppendToken,
-  liveStartRound,
-  liveUpsertCall,
-  newLiveTurn,
-  turnFromLive,
-  turnFromMessage,
-  type LiveTurn,
-  type TurnView,
-} from "@/components/ai/turnModel";
+  beginAiTurn,
+  endAiTurn,
+  ensureAiLiveListeners,
+  getAiTurn,
+  getLastAiConvId,
+  onAiTurnEnd,
+  setLastAiConvId,
+  useAiLiveStore,
+  useAiTurn,
+} from "@/store/aiLive";
 import { MicButton } from "@/components/MicButton";
 
 /** 多附件总字符上限：超过则阻止再加，避免炸 context window */
@@ -161,7 +162,11 @@ function DesktopAiChatPage() {
   const location = useLocation();
 
   const [conversations, setConversations] = useState<AiConversation[]>([]);
-  const [activeConvId, setActiveConvId] = useState<number | null>(null);
+  // 从别的栏目切回来时停在上次看的会话；外部跳转指定了会话则以它为准
+  const [activeConvId, setActiveConvId] = useState<number | null>(
+    () =>
+      (location.state as { activeConvId?: number } | null)?.activeConvId ?? getLastAiConvId(),
+  );
   // 双击会话进入重命名态：editingConvId 标识哪条在编辑，editingTitle 是受控值
   const [editingConvId, setEditingConvId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -206,15 +211,12 @@ function DesktopAiChatPage() {
   // 真相在 app_config.ai_writable，启动时已 loadAiWritable() 同步过。
   const aiWritable = useAppStore((s) => s.aiWritable);
   const setAiWritable = useAppStore((s) => s.setAiWritable);
-  // 当前正在流式生成的会话 ID（null = 没有进行中的流）。
-  // 用它而不是单纯的 boolean，是为了支持「会话 A 流式中途切到会话 B」：
-  // - 后端的 ai:token / ai:error 事件现在带 conversationId，前端按 activeConvId 过滤，
-  //   A 后续吐的 token 不会再贴到 B 上（多会话串台 Bug）
-  // - "停止"按钮 / 流式气泡 / 输入框禁用只对「正在被查看的那个会话」生效
-  const [streamingConvId, setStreamingConvId] = useState<number | null>(null);
-  // 正在生成的这一轮：按 ai:round / ai:token / ai:tool_call / ai:reasoning 累积，
-  // 渲染成与历史回复同一种 TurnCard；ai:done 后清空，改由落库的那条消息接管
-  const [live, setLive] = useState<LiveTurn | null>(null);
+  // 正在看的会话正在生成的这一轮，渲染成与历史回复同一种 TurnCard；结束后改由落库的那条消息接管。
+  // 进度存在全局 store 里（见 store/aiLive），切到别的栏目再回来、切到别的会话再切回来都不会断
+  const live = useAiTurn(activeConvId);
+  // 正在生成的全部会话 id（逗号拼接：只在增减时触发刷新，不随每个字刷新）
+  const liveIds = useAiLiveStore((s) => Object.keys(s.turns).join(","));
+  const isConvLive = (id: number) => liveIds.split(",").includes(String(id));
   // 「编辑重发」：正在编辑的那条提问 id。发送时先撤回它及之后的消息再发
   const [editingFrom, setEditingFrom] = useState<AiMessage | null>(null);
   // 「全部收起」：每点一次加 1，各卡片据此收起执行过程
@@ -291,7 +293,7 @@ function DesktopAiChatPage() {
       },
       // 从这里分叉：只在 AI 回答上给（在提问上分叉，新会话会停在一个没回答的问题上）；
       // 生成中 / 还没落库的临时消息没有真实 id，不给
-      ...(m.role === "assistant" && streamingConvId !== m.conversation_id && !isOptimisticId(m.id)
+      ...(m.role === "assistant" && !isConvLive(m.conversation_id) && !isOptimisticId(m.id)
         ? [
             {
               key: "fork",
@@ -306,116 +308,54 @@ function DesktopAiChatPage() {
         : []),
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [msgCtx.state.payload, streamingConvId]);
+  }, [msgCtx.state.payload, liveIds]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   // 消息滚动区：提问导航（AskNav）据此算当前位置、跳转
   const threadRef = useRef<HTMLDivElement>(null);
   // 跟踪组件挂载状态（防 setState on unmounted）
   const mountedRef = useRef(true);
-  // activeConvId 的 ref 镜像 —— 给 mount-once 的 ai:* 事件 handler 用，避免闭包陷阱
-  const activeConvIdRef = useRef<number | null>(null);
-  // streamingConvId 的 ref 镜像 —— 同上，handler 里靠它判断事件属不属于当前流
-  const streamingConvIdRef = useRef<number | null>(null);
+  // activeConvId 的 ref 镜像 —— 给 mount-once 的事件 handler 用，避免闭包陷阱
+  const activeConvIdRef = useRef<number | null>(activeConvId);
 
-  // 「正在被查看的会话是否在流式生成」：流式状态绑到具体会话，切到别的会话就视为没在流。
-  // 输入框禁用 / "停止"按钮 / 流式气泡都用这个 derived 值，不再用全局 boolean。
-  const streaming = streamingConvId !== null && streamingConvId === activeConvId;
+  // 「正在被查看的会话是否在流式生成」：输入框禁用 / "停止"按钮 / 流式气泡都用它
+  const streaming = live !== null;
 
   // 初始化
   useEffect(() => {
-    loadConversations();
+    mountedRef.current = true;
+    void loadConversations().then((list) => {
+      // 恢复的那个会话在离开期间可能已被删掉（清理对话 / 别的设备同步）
+      const cid = activeConvIdRef.current;
+      if (list && mountedRef.current && cid != null && !list.some((c) => c.id === cid)) {
+        setActiveConvId(null);
+      }
+    });
     loadModels();
     return () => {
       mountedRef.current = false;
     };
   }, []);
 
-  // ─── 全局 ai:* 事件监听（mount once） ─────────────────────────
-  //
-  // 历史 bug：之前在 handleSend 里 await listen() 4 次再 await sendMessage。
-  // - 切走时 useEffect cleanup → unlisten → 流式 token 丢失 → 切回只能 loadMessages
-  //   看到完整答案，streaming 期间 UI 一直空白
-  // - 4 次串行 await listen() 的 100~200ms 注册延迟期间如果上游就开始流，可能丢前几个 token
-  //
-  // 修复：listen 提到顶层，整个组件生命周期内只注册一次。
-  // 切走 → 组件 unmount → cleanup unlisten；切回 mount → 重新 listen，无需依赖 send。
-  // 各 setter 是 stable 引用，闭包陷阱不存在；activeConvId 通过 ref 镜像拿最新。
-  useEffect(() => {
-    let unlistens: UnlistenFn[] = [];
-    let cancelled = false;
-
-    // 只把事件记到「它所属会话」的流式卡片上：payload 都带 conversationId，
-    // 会话 A 流式还没完就切到 / 新建会话 B 时，A 后续的事件不能贴到 B 上（多会话串台 Bug）。
-    // 按流式会话而不是「正在看的会话」过滤：切走再切回来，A 的卡片照样是完整的。
-    const updateLive = (cid: number, fn: (t: LiveTurn) => LiveTurn) =>
-      setLive((prev) => (prev && prev.convId === cid ? fn(prev) : prev));
-
-    (async () => {
-      const roundUnlisten = await listen<{ conversationId: number; round: number }>(
-        "ai:round",
-        (event) => updateLive(event.payload.conversationId, (t) => liveStartRound(t, event.payload.round)),
-      );
-      const tokenUnlisten = await listen<{ conversationId: number; content: string }>(
-        "ai:token",
-        (event) => updateLive(event.payload.conversationId, (t) => liveAppendToken(t, event.payload.content)),
-      );
-      // tool_call 事件可能多次触发（running → ok/error），按 id upsert
-      const toolCallUnlisten = await listen<SkillCall & { conversationId: number }>(
-        "ai:tool_call",
-        (event) => updateLive(event.payload.conversationId, (t) => liveUpsertCall(t, event.payload)),
-      );
-      const reasoningUnlisten = await listen<{ conversationId: number; content: string }>(
-        "ai:reasoning",
-        (event) =>
-          updateLive(event.payload.conversationId, (t) => liveAppendReasoning(t, event.payload.content)),
-      );
-      const doneUnlisten = await listen<number>("ai:done", async (event) => {
-        const cid = event.payload;
+  // 一轮结束（成功 / 停止 / 失败）：换上已落库的消息，返回后 store 随即撤掉流式卡片。
+  // ai:* 事件由 store/aiLive 常驻监听，这里不再各自 listen
+  useEffect(
+    () =>
+      onAiTurnEnd(async (cid) => {
         // 不管哪个会话结束都刷一下侧边栏（标题可能自动改了 / updated_at 变了导致排序变）
         await loadConversations();
-        // 只在"结束的会话正是当前查看的会话"时重拉消息列表；其它会话切回去时自然会 loadMessages。
-        // 先拿到列表、再在同一个同步块里「换上新列表 + 撤掉流式卡片」：两个 setState 被合并成
-        // 一次渲染，不会出现新卡片和流式卡片同时在屏上的那一帧
-        const list =
-          cid === activeConvIdRef.current
-            ? await aiChatApi.listMessages(cid).catch((e) => {
-                message.error(`加载消息失败: ${e}`);
-                return null;
-              })
-            : null;
-        if (list) setMessages(list);
-        // 结束的会话正是当前流式的会话 → 清掉流式状态（此时这一轮已经落库，由消息列表接管）
-        if (cid === streamingConvIdRef.current) {
-          streamingConvIdRef.current = null;
-          setStreamingConvId(null);
-          setLive(null);
-        }
-      });
-      // 不再监听 ai:error：失败以 send_ai_message 的 reject 为准（见 handleSend 的 catch）。
-      // 上下文超长时后端会先发一次 ai:error 再自动减历史重试，按事件收尾会把一次能成功的回复
-      // 提前判死；而最终失败时后端已把错误存成这一轮的卡片，不需要事件来驱动 UI。
-
-      if (cancelled) {
-        // 注册期间已 unmount，立即解绑
-        roundUnlisten();
-        tokenUnlisten();
-        toolCallUnlisten();
-        reasoningUnlisten();
-        doneUnlisten();
-      } else {
-        unlistens = [roundUnlisten, tokenUnlisten, toolCallUnlisten, reasoningUnlisten, doneUnlisten];
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      unlistens.forEach((fn) => fn());
-    };
-    // 故意空依赖：mount once。state setters 都是 stable，
-    // activeConvId 通过 activeConvIdRef.current 拿最新值
+        // 其它会话切回去时自然会 loadMessages
+        if (cid !== activeConvIdRef.current) return;
+        const list = await aiChatApi.listMessages(cid).catch((e) => {
+          message.error(`加载消息失败: ${e}`);
+          return null;
+        });
+        if (list && cid === activeConvIdRef.current) setMessages(list);
+      }),
+    // 故意空依赖：mount once，activeConvId 通过 ref 拿最新值
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    [],
+  );
 
   // 同步拉下来别的设备的对话（v75 起 AI 对话也同步）后刷新侧边栏；正在看的会话没在生成时连消息一起重拉 ——
   // 拉取会整份重写这个会话的消息，旧列表里的消息 id 已经失效，留着的话「重新生成 / 从这里分叉」会删错。
@@ -435,7 +375,7 @@ function DesktopAiChatPage() {
         setActiveConvId(null);
         return;
       }
-      if (streamingConvIdRef.current === cid) return;
+      if (getAiTurn(cid)) return;
       const msgs = await aiChatApi.listMessages(cid).catch(() => null);
       if (msgs && mountedRef.current && activeConvIdRef.current === cid) setMessages(msgs);
     };
@@ -454,13 +394,11 @@ function DesktopAiChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 同步 activeConvId / streamingConvId 到 ref，给 mount-once 的 ai:* handler 用
+  // 同步 activeConvId 到 ref（给 mount-once 的 handler 用），并记住它供切回本页时恢复
   useEffect(() => {
     activeConvIdRef.current = activeConvId;
+    setLastAiConvId(activeConvId);
   }, [activeConvId]);
-  useEffect(() => {
-    streamingConvIdRef.current = streamingConvId;
-  }, [streamingConvId]);
 
   // 待发送的自动 prompt（首页"问 AI"入口跳过来时携带）
   // 等 activeConvId 切到目标对话后再触发 handleSend(prompt)
@@ -546,8 +484,10 @@ function DesktopAiChatPage() {
     try {
       const list = await aiChatApi.listConversations();
       setConversations(list);
+      return list;
     } catch (e) {
       console.error("加载对话列表失败:", e);
+      return null;
     }
   }
 
@@ -786,28 +726,21 @@ function DesktopAiChatPage() {
   ) => {
     const raw = textOverride ?? inputText;
     const text = raw.trim();
-    if (!text || !activeConvId || streaming) return;
-    // 同步防重入：setStreamingConvId 是异步的，在 React 把「发送」按钮翻成「停止」、
-    // 输入框置灰之前，用户狂点发送 / 连按 Enter 会带着 streaming=false 的旧闭包重复进来，
-    // 造成同一句话被连发十几遍。streamingConvIdRef 上一次发送时已同步标记为本会话 id，
-    // 用它挡住这些「渲染前」的重复发送（state 尚未翻转，但 ref 已经是最新值）。
-    if (streamingConvIdRef.current === activeConvId) return;
+    if (!text || !activeConvId) return;
     const convId = activeConvId;
+    // 同步加锁：React 把「发送」翻成「停止」之前，狂点发送 / 连按 Enter 会带着旧闭包
+    // 重复进来，造成同一句话被连发十几遍。已在生成时 beginAiTurn 返回 null
+    const turn = beginAiTurn(convId);
+    if (!turn) return;
     const resendFrom = opts.resendFrom ?? editingFrom ?? undefined;
     if (!textOverride) setInputText("");
     setEditingFrom(null);
-    // 直接同步 ref：紧接着可能就有 ai:token 事件进来，得让 handler 立刻知道当前流式会话是谁
-    streamingConvIdRef.current = convId;
-    setStreamingConvId(convId);
-    setLive(newLiveTurn(convId));
 
     if (resendFrom) {
       try {
         await aiChatApi.truncateFrom(convId, resendFrom.id);
       } catch (e) {
-        streamingConvIdRef.current = null;
-        setStreamingConvId(null);
-        setLive(null);
+        void endAiTurn(convId, turn);
         showAiError(e);
         return;
       }
@@ -828,15 +761,13 @@ function DesktopAiChatPage() {
       userMsg,
     ]);
 
-    // 注：ai:* 事件 listener 已经在顶层 useEffect 全局注册（mount once），
-    // 这里只管发请求。事件流期间 live 会被全局 listener 持续刷新，无需再 register / cleanup。
-
     // 把 AttachmentPreview 按 kind 转成后端期望的 MessageAttachment
     const attachmentsPayload: MessageAttachment[] = opts.skipAttachments
       ? []
       : pendingAttachments.map(previewToMessageAttachment);
 
     try {
+      await ensureAiLiveListeners();
       // use_rag 永远传 false：智能模式下由 LLM 自己调 search_notes，
       // 不再走自动预召回（避免 token 浪费 + 让 LLM 有判断空间）。
       // 关掉智能模式时也不开 RAG，纯聊天体验最干净。
@@ -849,21 +780,18 @@ function DesktopAiChatPage() {
       );
       // 发送成功后清空附件（失败时保留，让用户重试）
       if (!opts.skipAttachments) setPendingAttachments([]);
+      // 正常由 ai:done 收尾；万一没收到，这里兜底，免得一直显示「生成中」
+      void endAiTurn(convId, turn);
     } catch (e) {
-      // 失败时 ai:done 不会来，这里收尾。
-      // 仅当"当前流式会话还是我这次发起的那个"才清，避免误伤期间又开始的另一个会话的流。
-      if (streamingConvIdRef.current === convId) {
-        streamingConvIdRef.current = null;
-        setStreamingConvId(null);
-        setLive(null);
-      }
-      // 后端已把错误存成这一轮的卡片 → 重拉列表让卡片显示出来，不再另弹提示。
+      // 失败时 ai:done 不会来，这里收尾（会让当前打开的页面重拉消息）。
+      // 本函数可能已经随旧页面卸载了，所以不能只动自己的 state
+      await endAiTurn(convId, turn);
+      // 后端已把错误存成这一轮的卡片，重拉后就能看到，不再另弹提示。
       // 模型没配好这类「提问都没存下」的早期失败没有卡片可挂，才退回弹窗。
       let shownOnCard = false;
       if (convId === activeConvIdRef.current) {
         try {
           const list = await aiChatApi.listMessages(convId);
-          setMessages(list);
           const last = list[list.length - 1];
           shownOnCard = last?.role === "assistant" && turnFromMessage(last).status === "error";
         } catch {
@@ -872,7 +800,7 @@ function DesktopAiChatPage() {
       }
       if (!shownOnCard) showAiError(e);
     }
-  }, [inputText, activeConvId, streaming, useSkills, pendingAttachments, editingFrom]);
+  }, [inputText, activeConvId, useSkills, pendingAttachments, editingFrom]);
 
   // handleSend 是 useCallback,闭包会随依赖变化重新生成；
   // pendingAutoSend 触发时需要拿最新的 handleSend,用 ref 桥接
@@ -1165,7 +1093,7 @@ function DesktopAiChatPage() {
                   label: "克隆会话",
                   icon: <CopyPlus size={12} />,
                   // 这条会话正在生成时不克隆：复制到的会是半截回答
-                  disabled: streamingConvId === conv.id,
+                  disabled: isConvLive(conv.id),
                   onClick: (e) => {
                     e.domEvent.stopPropagation();
                     void handleFork(conv.id);
@@ -1175,7 +1103,7 @@ function DesktopAiChatPage() {
                   key: "archive",
                   label: "存为笔记",
                   icon: <Save size={12} />,
-                  disabled: streamingConvId === conv.id,
+                  disabled: isConvLive(conv.id),
                   onClick: (e) => {
                     e.domEvent.stopPropagation();
                     setArchiveConvId(conv.id);
@@ -1264,7 +1192,14 @@ function DesktopAiChatPage() {
                     className="text-xs"
                     style={{ color: token.colorTextQuaternary }}
                   >
-                    {relativeTime(conv.updated_at)}
+                    {isConvLive(conv.id) ? (
+                      <span className="flex items-center gap-1" style={{ color: token.colorPrimary }}>
+                        <Loader2 size={11} className="animate-spin" />
+                        生成中
+                      </span>
+                    ) : (
+                      relativeTime(conv.updated_at)
+                    )}
                   </div>
                 </div>
                 <button
@@ -1543,7 +1478,7 @@ function DesktopAiChatPage() {
               )}
 
               {/* 正在生成的这一轮：与历史回复同一种卡片，只是状态实时变化 */}
-              {streaming && live && live.convId === activeConvId && (
+              {live && (
                 <div className="mb-4">
                   <TurnCard
                     view={turnFromLive(live)}

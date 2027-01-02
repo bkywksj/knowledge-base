@@ -21,22 +21,12 @@ import {
   X,
 } from "lucide-react";
 import { Modal, message } from "antd";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { aiChatApi, aiModelApi, noteApi, promptApi } from "@/lib/api";
-import type { AiConversation, AiMessage, AiModel, PromptTemplate, SkillCall } from "@/types";
+import type { AiConversation, AiMessage, AiModel, PromptTemplate } from "@/types";
 import { MobileAiModelModal } from "@/components/ai/MobileAiModelModal";
 import { TurnCard } from "@/components/ai/TurnCard";
-import {
-  liveAppendReasoning,
-  liveAppendToken,
-  liveStartRound,
-  liveUpsertCall,
-  newLiveTurn,
-  turnFromLive,
-  turnFromMessage,
-  type LiveTurn,
-  type TurnView,
-} from "@/components/ai/turnModel";
+import { turnFromLive, turnFromMessage, type TurnView } from "@/components/ai/turnModel";
+import { beginAiTurn, endAiTurn, ensureAiLiveListeners, onAiTurnEnd, useAiTurn } from "@/store/aiLive";
 import { useKeyboardInset } from "@/hooks/useKeyboardInset";
 import { useLongPress } from "@/hooks/useLongPress";
 import { MNavBar } from "@/components/mobile/primitives";
@@ -52,8 +42,7 @@ import type { AiChatEntryState } from "./MobileAi";
  * 路由：/ai-chat/:id
  *
  * - 一轮回复 = 一张卡片：直接复用 PC 的 TurnCard + turnModel（状态与耗时 → 执行过程 → 回答 → 参考来源 → 复制 / 存为笔记 / 重新生成）
- * - 流式：全局监听 ai:round / ai:token / ai:tool_call / ai:reasoning / ai:done（mount once，按 conversationId 过滤）
- *   不监听 ai:error（同 PC）：上下文超长时后端先发一次 error 再自动减历史重试，按事件收尾会把能成功的回复提前判死；
+ * - 流式：进度存在全局 store/aiLive（同 PC），退出对话页再进来不会断；
  *   失败以 sendMessage 的 reject 为准，后端已把错误存成这一轮的卡片
  * - 顶栏：标题 + 模型 · 模式（点开切模型）；「…」= 会话菜单（重命名 / 置顶 / 复制为 Markdown / 归档为笔记 / 删除）
  * - 提问：长按 → 复制 / 编辑重发（撤回它及之后的消息再发，同 PC）
@@ -75,8 +64,8 @@ export function MobileAiChat() {
   const [allModels, setAllModels] = useState<AiModel[]>([]);
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [input, setInput] = useState("");
-  /** 正在生成的这一轮；ai:done 后清空，改由落库的那条消息接管 */
-  const [live, setLive] = useState<LiveTurn | null>(null);
+  /** 正在生成的这一轮；结束后清空，改由落库的那条消息接管 */
+  const live = useAiTurn(convId);
   const [editingFrom, setEditingFrom] = useState<AiMessage | null>(null);
   /** 智能模式：让 AI 自己调 search_notes 等工具；关掉就是纯聊天（同 PC，默认开） */
   const [useSkills, setUseSkills] = useState(true);
@@ -117,15 +106,8 @@ export function MobileAiChat() {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   /** 用户停在底部附近才跟随新内容滚动；往上翻看历史时不抢滚动条 */
   const stickRef = useRef(true);
-  // convId 的 ref 镜像 —— 给 mount-once 的 ai:* 事件 handler 用，避免路由参数变化后闭包陷阱
-  const convIdRef = useRef(convId);
-  useEffect(() => {
-    convIdRef.current = convId;
-  }, [convId]);
-  // 同步再入锁：setLive 异步，连点发送时旧闭包读到「没在生成」会重复发送
-  const sendingRef = useRef(false);
 
-  const streaming = !!live && live.convId === convId;
+  const streaming = live !== null;
   const model = allModels.find((m) => m.id === conv?.model_id) ?? null;
 
   function scrollToBottom(force = false) {
@@ -199,52 +181,27 @@ export function MobileAiChat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachedKey]);
 
-  // 流式事件监听（mount once）：只记到「它所属会话」的流式卡片上
+  // 一轮结束：换上已落库的消息，返回后 store 随即撤掉流式卡片
   useEffect(() => {
-    let unlistens: UnlistenFn[] = [];
-    let cancelled = false;
-    const updateLive = (cid: number, fn: (t: LiveTurn) => LiveTurn) => {
-      setLive((prev) => (prev && prev.convId === cid ? fn(prev) : prev));
-      if (cid === convIdRef.current) scrollToBottom();
-    };
-    (async () => {
-      const roundU = await listen<{ conversationId: number; round: number }>("ai:round", (e) =>
-        updateLive(e.payload.conversationId, (t) => liveStartRound(t, e.payload.round)),
-      );
-      const tokenU = await listen<{ conversationId: number; content: string }>("ai:token", (e) =>
-        updateLive(e.payload.conversationId, (t) => liveAppendToken(t, e.payload.content)),
-      );
-      // tool_call 可能多次触发（running → ok/error），按 id upsert
-      const toolU = await listen<SkillCall & { conversationId: number }>("ai:tool_call", (e) =>
-        updateLive(e.payload.conversationId, (t) => liveUpsertCall(t, e.payload)),
-      );
-      const reasoningU = await listen<{ conversationId: number; content: string }>("ai:reasoning", (e) =>
-        updateLive(e.payload.conversationId, (t) => liveAppendReasoning(t, e.payload.content)),
-      );
-      const doneU = await listen<number>("ai:done", async (e) => {
-        const cid = e.payload;
-        // 先拿到列表、再同一个同步块里「换上新列表 + 撤掉流式卡片」，不会出现两张卡同屏的那一帧
-        const list = cid === convIdRef.current ? await aiChatApi.listMessages(cid).catch(() => null) : null;
-        if (list) setMessages(list);
-        setLive((prev) => (prev && prev.convId === cid ? null : prev));
-        if (cid === convIdRef.current) {
-          sendingRef.current = false;
-          void loadConv().catch(() => {}); // 标题可能被自动改了
-          scrollToBottom();
-        }
-      });
-      if (cancelled) {
-        [roundU, tokenU, toolU, reasoningU, doneU].forEach((fn) => fn());
-      } else {
-        unlistens = [roundU, tokenU, toolU, reasoningU, doneU];
-      }
-    })();
+    let alive = true;
+    const off = onAiTurnEnd(async (cid) => {
+      if (cid !== convId) return;
+      const list = await aiChatApi.listMessages(cid).catch(() => null);
+      if (!alive) return;
+      if (list) setMessages(list);
+      void loadConv().catch(() => {}); // 标题可能被自动改了
+    });
     return () => {
-      cancelled = true;
-      unlistens.forEach((fn) => fn());
+      alive = false;
+      off();
     };
+  }, [convId, loadConv]);
+
+  // 流式内容变长 → 跟随滚动（用户往上翻时不抢，见 stickRef）
+  useEffect(() => {
+    if (live) scrollToBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [live]);
 
   /**
    * 发送一条提问。
@@ -253,20 +210,20 @@ export function MobileAiChat() {
    */
   async function send(textOverride?: string, resendFrom?: AiMessage) {
     const text = (textOverride ?? input).trim();
-    if (!text || !convId || sendingRef.current) return;
-    sendingRef.current = true;
+    if (!text || !convId) return;
+    // 同步加锁，挡住连点发送；已在生成时返回 null
+    const turn = beginAiTurn(convId);
+    if (!turn) return;
     const from = resendFrom ?? editingFrom ?? undefined;
     if (textOverride === undefined) setInput("");
     setEditingFrom(null);
-    setLive(newLiveTurn(convId));
     stickRef.current = true;
 
     if (from) {
       try {
         await aiChatApi.truncateFrom(convId, from.id);
       } catch (e) {
-        sendingRef.current = false;
-        setLive(null);
+        void endAiTurn(convId, turn);
         message.error(`撤回失败: ${e}`);
         return;
       }
@@ -285,16 +242,17 @@ export function MobileAiChat() {
     scrollToBottom(true);
 
     try {
+      await ensureAiLiveListeners();
       // use_rag 永远 false：智能模式下由 AI 自己调 search_notes（同 PC）
       await aiChatApi.sendMessage(convId, text, false, useSkills);
+      // 正常由 ai:done 收尾；万一没收到，这里兜底
+      void endAiTurn(convId, turn);
     } catch (e) {
-      sendingRef.current = false;
-      setLive((prev) => (prev && prev.convId === convId ? null : prev));
-      // 后端已把错误存成这一轮的卡片 → 重拉让卡片显示出来；提问都没存下的早期失败（如没配模型）才弹提示
+      await endAiTurn(convId, turn);
+      // 后端已把错误存成这一轮的卡片，收尾时重拉就能看到；提问都没存下的早期失败（如没配模型）才弹提示
       let shownOnCard = false;
       try {
         const list = await aiChatApi.listMessages(convId);
-        setMessages(list);
         const last = list[list.length - 1];
         shownOnCard = last?.role === "assistant" && turnFromMessage(last).status === "error";
       } catch {
@@ -546,7 +504,7 @@ export function MobileAiChat() {
           ),
         )}
         {/* 正在生成的这一轮：与历史回复同一种卡片，只是状态实时变化 */}
-        {streaming && live && (
+        {live && (
           <div className="mb-4">
             <TurnCard view={turnFromLive(live)} isLast busy collapseSignal={0} onStop={() => void cancel()} />
           </div>
