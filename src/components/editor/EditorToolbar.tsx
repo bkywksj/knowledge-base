@@ -78,6 +78,7 @@ import { parseEmbedUrl, SUPPORTED_PROVIDERS } from "./embedVideoProviders";
 import { useFormatPainter } from "./useFormatPainter";
 import { mergeParagraphs, splitHardBreaks } from "./lineBreakCleanup";
 import { insertBlockNodes } from "./insertBlockNodes";
+import { openMathEditor } from "./MathNodes";
 import { PluginKey } from "@tiptap/pm/state";
 import type { DecorationSet } from "@tiptap/pm/view";
 import { createFakeSelectionPlugin, setFakeSelection } from "./fakeSelection";
@@ -1119,8 +1120,8 @@ export function EditorToolbar({ editor, noteId, ensureNoteId, onOpenSearch }: To
           },
         ],
       },
-      // 公式（LaTeX / KaTeX）：下拉选行内 / 块级，插入空公式占位并聚焦，
-      // 用户直接输入 LaTeX；不用再手敲 $ / $$，提升可发现性（斜杠菜单也有同款项）。
+      // 公式（LaTeX / KaTeX）：下拉选行内 / 块级，弹出编辑框输入 LaTeX，确定后才插入；
+      // 不用再手敲 $ / $$，提升可发现性（斜杠菜单也有同款项）。
       {
         icon: (
           <span className="inline-flex items-center gap-0.5">
@@ -1136,23 +1137,19 @@ export function EditorToolbar({ editor, noteId, ensureNoteId, onOpenSearch }: To
             key: "math-inline",
             icon: <Calculator size={14} />,
             label: "行内公式 $…$",
-            onClick: () =>
-              editor
-                .chain()
-                .focus()
-                .insertContent({ type: "inlineMath", attrs: { latex: "" } })
-                .run(),
+            onClick: () => {
+              setOpenPanel(null);
+              openMathEditor(editor, { kind: "inline" });
+            },
           },
           {
             key: "math-block",
             icon: <Sigma size={14} />,
             label: "块级公式 $$…$$",
-            onClick: () =>
-              editor
-                .chain()
-                .focus()
-                .insertContent({ type: "blockMath", attrs: { latex: "" } })
-                .run(),
+            onClick: () => {
+              setOpenPanel(null);
+              openMathEditor(editor, { kind: "block" });
+            },
           },
         ],
       },
@@ -1464,12 +1461,19 @@ export function EditorToolbar({ editor, noteId, ensureNoteId, onOpenSearch }: To
                 <div
                   key={it.title}
                   className="kb-fmt-panel-row"
-                  onClick={() => {
-                    // 普通按钮：点整行都算点按钮，点完收起面板；带下拉 / 自定义控件的行交给控件自己处理
+                  onClick={(e) => {
+                    // 普通按钮：点整行都算点按钮，点完收起面板
                     if (it.action && !it.dropdownItems && !it.customRender) {
                       it.action();
                       setOpenPanel(null);
+                      return;
                     }
+                    // 带下拉 / 自定义控件的行：点文字等于点左边的按钮，把它的菜单展开。
+                    // 菜单渲染在 body 下，但 React 事件仍会冒泡到这里，用 contains 排除
+                    const row = e.currentTarget;
+                    const target = e.target as HTMLElement;
+                    if (!row.contains(target) || target.closest("button")) return;
+                    row.querySelector("button")?.click();
                   }}
                 >
                   <span onClick={(e) => it.action && !it.dropdownItems && !it.customRender && e.stopPropagation()}>

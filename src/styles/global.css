@@ -2286,6 +2286,25 @@ body,
   outline: 2px solid var(--ant-color-primary, #1677ff);
   outline-offset: 1px;
 }
+/* 公式：编辑态可点击修改。只读态不给手型，避免误以为能点 */
+.ProseMirror[contenteditable="true"] .tiptap-mathematics-render {
+  cursor: pointer;
+  border-radius: 4px;
+}
+.ProseMirror[contenteditable="true"] .tiptap-mathematics-render:hover {
+  background: color-mix(in srgb, var(--ant-color-primary, #1677ff) 8%, transparent);
+}
+.ProseMirror .tiptap-mathematics-render.ProseMirror-selectednode {
+  outline: 2px solid var(--ant-color-primary, #1677ff);
+  outline-offset: 1px;
+}
+/* 旧版本插入的空公式宽度为 0、看不见也删不掉：编辑态给个占位，点开可填写或删除 */
+.ProseMirror[contenteditable="true"] .tiptap-mathematics-render[data-latex=""]::before {
+  content: "空公式，点击填写";
+  padding: 0 6px;
+  font-size: 0.85em;
+  color: var(--ant-color-text-quaternary, #999);
+}
 .video-ts-chip-broken {
   background: color-mix(in srgb, var(--ant-color-text, #000) 8%, transparent);
   color: var(--ant-color-text-quaternary, #999);

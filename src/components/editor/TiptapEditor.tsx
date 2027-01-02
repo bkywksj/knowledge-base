@@ -9,7 +9,14 @@ import Link from "@tiptap/extension-link";
 import Underline from "@tiptap/extension-underline";
 import Code from "@tiptap/extension-code";
 import { CodeBlockEnhanced, normalizeCodeBlockFenceAttrs } from "./CodeBlockEnhanced";
-import { Mathematics } from "@tiptap/extension-mathematics";
+import {
+  BlockMathNode,
+  InlineMathNode,
+  TextWithMath,
+  hasInlineMath,
+  stripMathDelimiterMarks,
+} from "./MathNodes";
+import { MathEditModal } from "./MathEditModal";
 import Typography from "@tiptap/extension-typography";
 import { Table } from "@tiptap/extension-table";
 import { TableRow } from "@tiptap/extension-table-row";
@@ -61,9 +68,13 @@ import { DocumentWithFrontMatter, FrontMatter } from "./FrontMatter";
 
 /** 从编辑器读出 Markdown 字符串（tiptap-markdown 注入的 storage 无类型）
  *  段内换行后面的「1.」「-」等转义掉，否则重开时会变成真列表、行尾多出「\」（见 hardBreakEscape） */
-function getEditorMarkdown(editor: { storage: unknown }): string {
-  const storage = editor.storage as { markdown?: { getMarkdown: () => string } };
-  return escapeBlockMarkersAfterHardBreak(storage.markdown?.getMarkdown() ?? "");
+function getEditorMarkdown(editor: { storage: unknown; state: EditorState }): string {
+  const storage = editor.storage as {
+    markdown?: { serializer: { serialize: (doc: PMNode) => string } };
+  };
+  // 等价于 storage.markdown.getMarkdown()，只是先去掉公式上的粗体等标记（见 stripMathDelimiterMarks）
+  const md = storage.markdown?.serializer.serialize(stripMathDelimiterMarks(editor.state.doc));
+  return escapeBlockMarkersAfterHardBreak(md ?? "");
 }
 
 /** 正文读入编辑器前的修复：被截断的 <img>、段内换行后被误当成列表的行（已经存坏的旧笔记也能显示对） */
@@ -204,6 +215,8 @@ const TableWithMarkdown = Table.extend({
 
           // 默认 GFM 管道语法（与 tiptap-markdown 内置实现一致）
           state.inTable = true;
+          // inTable 也被标题借去控制换行写法，公式转义 `|` 需要知道「真的在管道表格里」
+          state.inPipeTable = true;
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           node.forEach((row: any, _p: number, i: number) => {
             state.write("| ");
@@ -211,7 +224,8 @@ const TableWithMarkdown = Table.extend({
             row.forEach((col: any, _p2: number, j: number) => {
               if (j) state.write(" | ");
               const cellContent = col.firstChild;
-              if (cellContent && cellContent.textContent.trim()) {
+              // 公式没有 textContent：只判文字的话，只放了公式的单元格保存后会变空
+              if (cellContent && (cellContent.textContent.trim() || hasInlineMath(cellContent))) {
                 state.renderInline(cellContent);
               }
             });
@@ -228,6 +242,7 @@ const TableWithMarkdown = Table.extend({
           });
           state.closeBlock(node);
           state.inTable = false;
+          state.inPipeTable = false;
         },
         parse: {
           // 解析端 tiptap-markdown 走 markdown-it；HTML 表格作为 raw HTML 块直接保留
@@ -1013,7 +1028,7 @@ export function TiptapEditor({
     onChangeRef.current = onChange;
   }, [onChange]);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingEditorRef = useRef<{ storage: unknown } | null>(null);
+  const pendingEditorRef = useRef<{ storage: unknown; state: EditorState } | null>(null);
   // 「上一次上报给父组件的 markdown」基线。用于过滤掉不改变 markdown 的 onUpdate：
   //   1. 图片 NodeView（ImageResize）挂载后回写 containerStyle/wrapperStyle 等样式属性，
   //      会触发 onUpdate，但这些属性不参与 markdown 序列化 → getMarkdown 不变。
@@ -1022,7 +1037,7 @@ export function TiptapEditor({
   //      （"打开就提示未保存"）。基线设为加载后编辑器的真实输出，可避免误判。
   // 仅当输出相对基线真正变化（用户实际编辑）才上报 onChange → setDirty。
   const lastEmittedRef = useRef<string | null>(null);
-  const emitIfChanged = useCallback((pending: { storage: unknown }) => {
+  const emitIfChanged = useCallback((pending: { storage: unknown; state: EditorState }) => {
     const md = getEditorMarkdown(pending);
     if (md === lastEmittedRef.current) return; // 内容未实质变化，不上报、不标 dirty
     lastEmittedRef.current = md;
@@ -1565,7 +1580,9 @@ export function TiptapEditor({
         paragraph: false,
         heading: false,
         document: false, // 用 DocumentWithFrontMatter 替代，给文档开头的属性块留位置
+        text: false, // 用 TextWithMath 替代，手敲的 $…$ 写盘时不转义
       }),
+      TextWithMath,
       DocumentWithFrontMatter,
       FrontMatter,
       ParagraphWithIndent,
@@ -1682,7 +1699,9 @@ export function TiptapEditor({
       Indent,
       CodeBlockEnhanced.configure({ lowlight }),
       // T-011: LaTeX 公式渲染（行内 $...$、块级 $$...$$，KaTeX 后端）
-      Mathematics,
+      // 点击编辑、存成 $…$ 见 MathNodes.ts
+      BlockMathNode,
+      InlineMathNode,
       Typography,
       TableWithMarkdown.configure({
         resizable: true,
@@ -2669,6 +2688,8 @@ export function TiptapEditor({
       <ImageLightbox containerRef={wrapperRef} />
       {/* 表格浮动菜单：光标在 table 内时在表格上方显示加列/加行/删列/删行/合并/拆分/删表 */}
       <TableBubbleMenu editor={editor} />
+      {/* 公式编辑框：点公式、工具栏 / 斜杠菜单 / 手机插入面板都唤起它 */}
+      <MathEditModal editor={editor} />
       <MakeCardDialog front={makeCardFront} noteId={noteId} onClose={() => setMakeCardFront(null)} />
       {/* 斜杠菜单"嵌入网络视频"项的 URL 输入弹窗。
           确认走 closeEmbedSlash(url)，取消走 closeEmbedSlash(null)；

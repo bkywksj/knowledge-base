@@ -41,6 +41,7 @@ import { imageApi, videoApi } from "@/lib/api";
 import { toKbAsset } from "@/lib/assetUrl";
 import { parseEmbedUrl, SUPPORTED_PROVIDERS } from "./embedVideoProviders";
 import { insertBlockNodes } from "./insertBlockNodes";
+import { openMathEditor } from "./MathNodes";
 
 export interface SlashCommandItem {
   /** 唯一 key，用于 React 列表渲染 */
@@ -426,12 +427,8 @@ const BASIC_SLASH_ITEMS: SlashCommandItem[] = [
     icon: Sigma,
     keywords: ["公式", "数学", "math", "latex", "block", "gs", "sx"],
     command: ({ editor, range }) => {
-      editor
-        .chain()
-        .focus()
-        .deleteRange(range)
-        .insertContent({ type: "blockMath", attrs: { latex: "" } })
-        .run();
+      editor.chain().focus().deleteRange(range).run();
+      openMathEditor(editor, { kind: "block" });
     },
   },
   {
@@ -442,12 +439,8 @@ const BASIC_SLASH_ITEMS: SlashCommandItem[] = [
     icon: Calculator,
     keywords: ["行内公式", "math", "inline", "latex", "hngs"],
     command: ({ editor, range }) => {
-      editor
-        .chain()
-        .focus()
-        .deleteRange(range)
-        .insertContent({ type: "inlineMath", attrs: { latex: "" } })
-        .run();
+      editor.chain().focus().deleteRange(range).run();
+      openMathEditor(editor, { kind: "inline" });
     },
   },
 
