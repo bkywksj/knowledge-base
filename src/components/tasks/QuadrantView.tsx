@@ -131,7 +131,9 @@ export function QuadrantView({ tasks, onRefresh, onEdit, onNew }: Props) {
   }
 
   return (
-    <div className="grid grid-cols-2 grid-rows-2 gap-3" style={{ minHeight: 540 }}>
+    // 各象限按自己的内容长高（下面有 minHeight 兜底）。别用 grid-rows-2 / 默认拉伸：
+    // 一个象限任务多时，会把另外三个空的也撑到同样高
+    <div className="grid grid-cols-2 items-start gap-3">
       {quads.map((q) => {
         const colTasks = activeTasks.filter((t) => getQuadrant(t) === q.key);
         const isHover = hoverQ === q.key;
